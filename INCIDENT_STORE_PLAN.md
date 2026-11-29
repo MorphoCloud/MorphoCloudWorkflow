@@ -1531,6 +1531,14 @@ above, this list is the record:
     store (2026-11-27) passed the portal's `check()`: 15 KB; problems, tallies
     and storage filled; `now` empty (`as_of` null) until the first presence
     read.
+13. **Schema 3 (maintainer, 2026-11-28).** The Online card lists the flavors of
+    the instances that have a desktop open ("g3.large 1 · g3.xl 1"). Each entry
+    of a member's `desktops` gains `flavor`: the instance's flavor name from the
+    `Flavor` field of the same `server list --long` (checked on BIO180006,
+    2026-11-28: a plain name such as `g3.large`), kept with the desktop in
+    `state/activity.json`. A name the list does not give, or one that is not a
+    plain name, is `unknown`. The portal accepts schema 1, 2 and 3, so it is
+    deployed first.
 
 ### Reconcile with production after the migration (design note, 2026-11-24)
 
