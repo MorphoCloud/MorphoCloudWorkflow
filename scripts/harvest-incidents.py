@@ -2084,7 +2084,9 @@ SS_LINE_RE = re.compile(
     rf"\s*\d+\s+\d+\s+{SS_ADDR}:(\d{{1,5}})\s+{SS_ADDR}:(\d{{1,5}})\s*"
 )
 DESK_KINDS = ("web", "turbovnc", "other")
-DASH_SCHEMA = 2  # 2: people per day and the active members (2026-11-27)
+# 2: people per day and the active members (2026-11-27)
+# 3: the flavor of each open desktop's instance (2026-11-28)
+DASH_SCHEMA = 3
 DASH_TIMEOUT = 60
 DASH_COPY = Path("~/.cache/morphocloud/dashboard.json")
 DASH_START = "2026-11-27"  # tallies' start date (design note, "Parameters")
@@ -2339,7 +2341,8 @@ def check_desktops(
 
 
 def member_instances(servers: list, prefix: str) -> list[dict]:
-    """ACTIVE servers named <prefix><issue> whose setup has finished."""
+    """ACTIVE servers named <prefix><issue> whose setup has finished, each
+    with its flavor name as Nova lists it."""
     name_re = re.compile(rf"{re.escape(prefix)}([0-9]{{1,9}})")
     out = []
     for s in servers if isinstance(servers, list) else []:
@@ -2354,7 +2357,9 @@ def member_instances(servers: list, prefix: str) -> list[dict]:
             continue
         if not setup_finished(s.get("Properties")):
             continue
-        out.append({"id": s["ID"], "issue": int(m.group(1))})
+        out.append(
+            {"id": s["ID"], "issue": int(m.group(1)), "flavor": _name(s.get("Flavor"))}
+        )
     return out
 
 
@@ -2424,7 +2429,11 @@ def apply_desktops(
     checked = {str(s["issue"]): s for s in servers}
     for issue, s in checked.items():
         d = desks.setdefault(issue, {"result": None, "kind": None, "misses": 0})
-        d.update(server_id=s["id"], github_id=owners.get(s["issue"]))
+        d.update(
+            server_id=s["id"],
+            github_id=owners.get(s["issue"]),
+            flavor=s.get("flavor"),
+        )
         d.pop("gone", None)  # back in the list: the not-checked count starts over
         d.pop("gone_since", None)
         result, kind = results.get(s["id"], ("unknown", None))
@@ -2893,7 +2902,13 @@ def now_part(state: dict, servers, prefix: str, platform: dict) -> dict:
         )
         if d.get("since") and (not m["since"] or d["since"] < m["since"]):
             m["since"] = d["since"]
-        m["desktops"].append({"issue": int(issue), "kind": d.get("kind") or "other"})
+        m["desktops"].append(
+            {
+                "issue": int(issue),
+                "kind": d.get("kind") or "other",
+                "flavor": _name(d.get("flavor")),
+            }
+        )
     statuses: dict[str, int] = {}
     name_re = re.compile(rf"{re.escape(prefix)}[0-9]{{1,9}}")
     for s in servers if isinstance(servers, list) else []:
@@ -4033,7 +4048,7 @@ class Harvester:
         )
 
     def dashboard_doc(self, now: float, ok: dict[str, bool]) -> dict:
-        """The document for the portal's /admin (schema 1; the portal's
+        """The document for the portal's /admin (DASH_SCHEMA; the portal's
         app/admin_dashboard.py checks it). Numbers, times, ids and names
         from the harvester's own lists only."""
         root = self.store.root

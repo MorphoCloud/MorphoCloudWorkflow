@@ -3441,7 +3441,13 @@ def test_a_bad_server_id_is_never_used_as_a_file_name(monkeypatch):
 def test_member_instances_are_active_finished_and_named():
     done = {"mcSetup": "complete"}
     servers = [
-        {"Name": "instance-356", "Status": "ACTIVE", "ID": SID, "Properties": done},
+        {
+            "Name": "instance-356",
+            "Status": "ACTIVE",
+            "ID": SID,
+            "Properties": done,
+            "Flavor": "g3.large",
+        },
         {
             "Name": "instance-357",
             "Status": "SHELVED_OFFLOADED",
@@ -3463,7 +3469,15 @@ def test_member_instances_are_active_finished_and_named():
         {"Name": "mc-portal", "Status": "ACTIVE", "ID": SID, "Properties": done},
         {"Name": "instance-359", "Status": "ACTIVE", "ID": "nope", "Properties": done},
     ]
-    assert hv.member_instances(servers, "instance-") == [{"id": SID, "issue": 356}]
+    assert hv.member_instances(servers, "instance-") == [
+        {"id": SID, "issue": 356, "flavor": "g3.large"}
+    ]
+    # No flavor in the list, or one that is not a plain name: "unknown".
+    for flavor in ({}, {"Flavor": None}, {"Flavor": "<b>"}):
+        one = [{**servers[0], **flavor}]
+        if not flavor:
+            del one[0]["Flavor"]
+        assert hv.member_instances(one, "instance-")[0]["flavor"] == "unknown"
 
 
 def _pres(at, rows):
@@ -3722,7 +3736,7 @@ PORTAL_DOCUMENT = {
     "schema": "int", "at": "iso",
     "collection": ("part", {"cycle_at": "iso", "steps": ("list", {"name": "name", "ok": "bool"})}),
     "now": ("part", {"online": ("list", {"github_id": "int", "since": ("?", "iso"), "portal": "bool",
-                                         "desktops": ("list", {"issue": "int", "kind": "kind"})}),
+                                         "desktops": ("list", {"issue": "int", "kind": "kind", "flavor": "name"})}),
                      "unknown_desktops": "int", "instances": _C,
                      "hosts_down": ("list", {"host": "name", "status": "name"})}),
     "problems": ("part", {"windows": {"24h": _PW, "7d": _PW},
@@ -3816,6 +3830,7 @@ def _dash_h(tmp_path, cfg, monkeypatch, presence=None, servers=None):
                 "Status": "ACTIVE",
                 "ID": SID,
                 "Properties": {"mcSetup": "complete"},
+                "Flavor": "g3.large",
             }
         ]
     )
@@ -3846,7 +3861,8 @@ def test_activity_writes_change_lines_and_the_dashboard_fits_the_portal_schema(
     doc = json.loads(sent[-1][1])
     _schema(PORTAL_DOCUMENT, doc)
     assert doc["now"]["online"] == [{"github_id": 7, "since": hv.to_iso(DT0 - 120), "portal": True,
-                                     "desktops": [{"issue": 356, "kind": "web"}]}]  # fmt: skip
+                                     "desktops": [{"issue": 356, "kind": "web", "flavor": "g3.large"}]}]  # fmt: skip
+    assert doc["schema"] == hv.DASH_SCHEMA
     assert doc["storage"] == {
         "as_of": None,
         "ok": False,
