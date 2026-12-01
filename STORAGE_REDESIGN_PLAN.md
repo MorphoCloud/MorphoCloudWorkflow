@@ -712,18 +712,22 @@ switch of the image variables.
   the clock crontab and the harvester. The bake runs outside GitHub Actions, as
   the 2026-11-23 bake did: it waits up to hours for a GPU host, and an Actions
   job would hold the runner that long.
-- **When:** a crontab line `0 8 * * 2` (every Tuesday 08:00 UTC, night in the
+- **When:** a crontab line `0 8 * * 6` (every Saturday 08:00 UTC, night in the
   US; runner-1 runs on UTC, and the script counts the day in UTC) whose script
-  goes on only when the day of the month is 7 or less: the first Tuesday. (A
+  goes on only when the day of the month is 7 or less: the first Saturday
+  (maintainer, 2026-12-01: moved from the first Tuesday, starting January). (A
   cron line with both a day of the month and a weekday fires on either, so the
-  rule is in the script.) A run started by hand (`--now`) skips that rule. The
-  runner is the clock (INSTANCE_DASHBOARD_PLAN.md decision 21), not GitHub's
+  rule is in the script.) A first Saturday that comes less than 21 days after a
+  successful run is skipped, with a line in `~/bake/cron.log` and no email: so
+  the 2026-12-01 run stands for December, 2026-12-05 is skipped, and the first
+  Saturday run is 2027-01-02. A run started by hand (`--now`) skips both rules.
+  The runner is the clock (INSTANCE_DASHBOARD_PLAN.md decision 21), not GitHub's
   schedule.
 - **One run at a time:** the lock file holds the run's PID and start time. The
-  lock is checked before the day rule, so a Tuesday that finds a run still going
-  (one still waiting for a host) emails that it skipped. A lock whose PID is
-  gone is a run that died: it is reported by email and cleared, and the run that
-  found it goes on. `touch ~/bake/STOP` ends a run.
+  lock is checked before the day rule, so a Saturday that finds a run still
+  going (one still waiting for a host) emails that it skipped. A lock whose PID
+  is gone is a run that died: it is reported by email and cleared, and the run
+  that found it goes on. `touch ~/bake/STOP` ends a run.
 - **What it bakes:** both images, from MWF `main` at that moment. The script
   clones `main` once per run (depth 1; the repository is public, so no
   credential) and uses that clone's `scripts/bake-image.sh`,
@@ -747,7 +751,7 @@ switch of the image variables.
   check that finds no host ("Exhausted all hosts", "No valid host") is not
   counted, and the run keeps trying. Only real failures count: 9 failed bakes,
   or 2 failed checks, end an image. The run stops when both images are checked,
-  or after 7 days (first Tuesdays are at least 28 days apart).
+  or after 7 days (first Saturdays are at least 28 days apart).
 
 - **Check before anyone uses it** (`scripts/check-image.sh`): for each new
   image, one instance is created from it with the cloud-config `/create` uses
@@ -809,12 +813,12 @@ switch of the image variables.
   `bake-monthly.py --overdue`. It emails when the last successful run (both
   images baked and checked; the script then writes the time in epoch seconds to
   `~/bake/last-success`, and an unreadable file counts as never) is more than 43
-  days old, unless a run is still going (it emails when it ends). First Tuesdays
-  are 28 to 35 days apart and a run can wait up to 7 days for hosts, so 43 days
-  fires only after a missed or failed month: the cron line never fired, every
-  run died, or every run failed. A failed run still emails, but does not count
-  as a success. If runner-1 itself is down, the incident store's watchdog
-  already reports the harvester stopped.
+  days old, unless a run is still going (it emails when it ends). First
+  Saturdays are 28 to 35 days apart and a run can wait up to 7 days for hosts,
+  so 43 days fires only after a missed or failed month: the cron line never
+  fired, every run died, or every run failed. A failed run still emails, but
+  does not count as a success. If runner-1 itself is down, the incident store's
+  watchdog already reports the harvester stopped.
 - **Retention:** each kind keeps the image the variable names and the one before
   it, so the variable can go back. A run deletes older `morphocloud-share-*`
   images only when all of these hold, read at deletion time:
@@ -852,9 +856,10 @@ switch of the image variables.
   - its two crontab lines in `scripts/instances-runner.crontab.extra`, rendered
     into runner-1's managed block; `restore-instances-dispatcher.sh` copies
     `bake-monthly.py` to `~/bake/`;
-  - `scripts/test_bake_monthly.py`: the first-Tuesday rule (and the 28 to 35 day
-    gaps), the overdue rule, the lock (free, alive, dead, unreadable), names and
-    flavors, retention, the leak sweep and the promotion command.
+  - `scripts/test_bake_monthly.py`: the first-Saturday rule (and the 28 to 35
+    day gaps), the 21-day rule, the overdue rule, the lock (free, alive, dead,
+    unreadable), names and flavors, retention, the leak sweep and the promotion
+    command.
 
 ## Quota
 
