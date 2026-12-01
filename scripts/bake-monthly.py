@@ -5,10 +5,11 @@ decision 22).
 Runs on runner-1 (the acquire runner) from its crontab, outside GitHub
 Actions:
 
-    0 8 * * 2   bake-monthly.py            # goes on only on the first Tuesday
+    0 8 * * 6   bake-monthly.py            # goes on only on the first Saturday
     0 9 * * 1   bake-monthly.py --overdue  # emails when no run succeeded in 36 days
 
-By hand: `bake-monthly.py --now` (skips the first-Tuesday rule).
+By hand: `bake-monthly.py --now` (skips the first-Saturday rule and the
+14-day rule).
 `touch ~/bake/STOP` ends a run at its next step.
 
 One run: clone MWF main once (its bake-image.sh, check-image.sh and
@@ -65,11 +66,17 @@ LEAK_RE = re.compile(r"^mc-bake(check)?-\d{8}-\d{6}$")
 MAX_TRIES = 9  # real bake failures per image
 NO_HOST_RE = re.compile(r"Exhausted all hosts|No valid host")
 ROUND_PAUSE = 20 * 60
-RUN_LIMIT = 7 * 86400  # first Tuesdays are at least 28 days apart
-# First Tuesdays are at most 35 days apart, and a run can wait up to 7 days
+RUN_LIMIT = 7 * 86400  # first Saturdays are at least 28 days apart
+# First Saturdays are at most 35 days apart, and a run can wait up to 7 days
 # for hosts before it succeeds: 35 + 7 + 1.
 OVERDUE_DAYS = 43
 LEAK_AGE = 2 * 86400
+# A first Saturday that comes less than this long after a successful run is
+# skipped (maintainer, 2026-12-01: the schedule moved from the first Tuesday
+# to the first Saturday, starting January; the 2026-12-01 run is December's).
+# 14, not 21: a run may succeed up to RUN_LIMIT (7 days) after its Saturday,
+# and the next first Saturday can come 21 days after that.
+RECENT_DAYS = 14
 NO_HOST = 3  # check-image.sh: Jetstream2 gave no host, nothing was checked
 CHECK_FAILURES = 2  # a check that fails twice is the image's fault
 
@@ -77,10 +84,27 @@ CHECK_FAILURES = 2  # a check that fails twice is the image's fault
 # --- the parts that decide ---------------------------------------------------
 
 
-def first_tuesday(day: dt.date) -> bool:
-    """The first Tuesday of its month. Cron cannot say it: a line with both a
-    day of the month and a weekday fires on either."""
-    return day.weekday() == 1 and day.day <= 7  # noqa: PLR2004 — a week
+def first_saturday(day: dt.date) -> bool:
+    """The first Saturday of its month (maintainer, 2026-12-01; it was the
+    first Tuesday). Cron cannot say it: a line with both a day of the month
+    and a weekday fires on either."""
+    return day.weekday() == 5 and day.day <= 7  # noqa: PLR2004 — Saturday, a week
+
+
+def recently_baked(last_success: float | None, now: float) -> bool:
+    """A run succeeded less than RECENT_DAYS ago: this month is done. A
+    time in the future (a wrong clock, a bad hand edit) does not count, so it
+    cannot block the bakes."""
+    return last_success is not None and 0 <= now - last_success < RECENT_DAYS * 86400
+
+
+def read_last_success() -> float | None:
+    """The time of the last successful run; None when there is none or the
+    file cannot be read."""
+    try:
+        return float(LAST_SUCCESS.read_text()) if LAST_SUCCESS.exists() else None
+    except ValueError:
+        return None
 
 
 def overdue(last_success: float | None, now: float) -> bool:
@@ -667,10 +691,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 — on
     today = dt.datetime.now(dt.UTC).date()
 
     if a.overdue:
-        try:
-            last = float(LAST_SUCCESS.read_text()) if LAST_SUCCESS.exists() else None
-        except ValueError:
-            last = None  # unreadable: treated as never, so the email goes out
+        last = read_last_success()  # unreadable: never, so the email goes out
         if overdue(last, now) and lock_state(LOCK)[0] != "alive":
             # A run still waiting for hosts is not overdue; it emails when it ends.
             when = time.strftime("%Y-%m-%d", time.gmtime(last)) if last else "never"
@@ -687,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 — on
 
     state, info = lock_state(LOCK)
     if state == "alive":
-        if a.now or first_tuesday(today):
+        if a.now or first_saturday(today):
             email(
                 "golden-image bake skipped: a run is still going",
                 f"A run started {info.get('started')} (pid {info.get('pid')}) holds {LOCK}.",
@@ -701,7 +722,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 — on
         )
         LOCK.unlink(missing_ok=True)
 
-    if not (a.now or first_tuesday(today)):
+    if not (a.now or first_saturday(today)):
+        return 0
+    if not a.now and recently_baked(read_last_success(), now):
+        log(f"first Saturday skipped: a run succeeded less than {RECENT_DAYS} days ago")
         return 0
     if STOP.exists():
         STOP.unlink()  # a STOP left from an earlier run must not end this one

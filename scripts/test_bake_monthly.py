@@ -25,24 +25,61 @@ DAY = 86400
 @pytest.mark.parametrize(
     ("day", "expected"),
     [
-        ("2026-12-01", True),  # a Tuesday, day 1
-        ("2027-01-05", True),  # a Tuesday, day 5
-        ("2026-12-07", False),  # a Monday
-        ("2026-12-08", False),  # the second Tuesday
-        ("2027-06-01", True),
-        ("2026-11-24", False),  # the fourth Tuesday
+        ("2027-01-02", True),  # a Saturday, day 2: the first scheduled run
+        ("2026-12-05", True),  # a Saturday, day 5 (skipped by the 14-day rule)
+        ("2027-05-01", True),  # a Saturday, day 1
+        ("2027-02-06", True),  # a Saturday, day 6
+        ("2026-12-01", False),  # the first Tuesday, the old rule
+        ("2027-01-09", False),  # the second Saturday
+        ("2027-01-03", False),  # a Sunday
     ],
 )
-def test_first_tuesday(day, expected):
-    assert bm.first_tuesday(dt.date.fromisoformat(day)) is expected
+def test_first_saturday(day, expected):
+    assert bm.first_saturday(dt.date.fromisoformat(day)) is expected
 
 
-def test_first_tuesdays_are_28_to_35_days_apart():
+def test_first_saturdays_are_28_to_35_days_apart():
     days = [dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(800)]
-    tuesdays = [d for d in days if bm.first_tuesday(d)]
-    gaps = {(b - a).days for a, b in zip(tuesdays, tuesdays[1:], strict=False)}
+    saturdays = [d for d in days if bm.first_saturday(d)]
+    gaps = {(b - a).days for a, b in zip(saturdays, saturdays[1:], strict=False)}
     assert max(gaps) <= 35  # noqa: PLR2004
     assert min(gaps) >= 28  # noqa: PLR2004
+
+
+def _at(day: str) -> float:
+    return dt.datetime.fromisoformat(day + "T08:00:00+00:00").timestamp()
+
+
+def test_december_is_skipped_and_january_runs_after_the_2026_12_01_bake():
+    last = _at("2026-12-01") + 3 * 3600  # the run ended 2026-12-01 ~11:00Z
+    assert bm.recently_baked(last, _at("2026-12-05"))
+    assert not bm.recently_baked(last, _at("2027-01-02"))
+    assert not bm.recently_baked(None, _at("2027-01-02"))
+
+
+def test_a_run_that_succeeded_late_does_not_skip_the_next_month():
+    # A run starts on a first Saturday and succeeds after RUN_LIMIT (7 days);
+    # the next first Saturday comes 28 days after the first.
+    start = _at("2027-01-02")
+    late = start + bm.RUN_LIMIT
+    assert not bm.recently_baked(late, _at("2027-01-30"))  # 28 days, worst case
+
+
+def test_a_last_success_in_the_future_does_not_block_bakes():
+    assert not bm.recently_baked(_at("2027-03-01"), _at("2027-01-02"))
+
+
+def test_a_first_saturday_after_a_recent_success_does_not_bake(tmp_path, monkeypatch):
+    monkeypatch.setattr(bm, "HOME", tmp_path)
+    monkeypatch.setattr(bm, "LOCK", tmp_path / "lock")
+    monkeypatch.setattr(bm, "LAST_SUCCESS", tmp_path / "last-success")
+    (tmp_path / "last-success").write_text(str(_at("2026-12-01")))
+    monkeypatch.setattr(bm, "first_saturday", lambda _d: True)
+    monkeypatch.setattr(bm.time, "time", lambda: _at("2026-12-05"))
+    monkeypatch.setattr(bm, "email", lambda *_a: pytest.fail("no email expected"))
+    monkeypatch.setattr(bm, "Run", lambda *_a: pytest.fail("no run expected"))
+    assert bm.main([]) == 0
+    assert not (tmp_path / "lock").exists()
 
 
 def test_overdue():
