@@ -298,6 +298,7 @@ class Run:
         self.state = dict.fromkeys(KINDS, "bake")  # bake -> check -> done | failed
         self.notes: list[str] = []
         self.mwf_sha = self.exo_sha = "?"
+        self.in_use: dict[str, str] | None = None  # the image variables, once read
 
     def note(self, msg: str) -> None:
         log(msg)
@@ -465,9 +466,9 @@ class Run:
                 return
             time.sleep(ROUND_PAUSE)
 
-    def prune(self) -> list[str]:
-        """Old images, by prune_choice. The variables are read now; if they
-        cannot be read, nothing is deleted."""
+    def read_variables(self) -> dict[str, str] | None:
+        """The image each variable names now, or None when one cannot be
+        read (dispatch.pat has no Variables read access)."""
         in_use = {}
         for kind in KINDS:
             r = subprocess.run(
@@ -479,11 +480,20 @@ class Run:
                 env={**os.environ, "GH_TOKEN": TOKEN_FILE.read_text().strip()},
             )
             if r.returncode != 0:
-                self.note(
-                    f"pruning skipped: cannot read {VARIABLE[kind]} ({r.stderr.strip()[-120:]})"
-                )
-                return []
+                why = (r.stderr.strip().splitlines() or ["no message"])[0][:160]
+                self.note(f"cannot read {VARIABLE[kind]}: {why}")
+                return None
             in_use[kind] = r.stdout.strip()
+        self.in_use = in_use
+        return in_use
+
+    def prune(self) -> list[str]:
+        """Old images, by prune_choice. The variables are read now; if they
+        cannot be read, nothing is deleted."""
+        in_use = self.read_variables()
+        if in_use is None:
+            self.note("pruning skipped: the image variables could not be read")
+            return []
         images = {
             i["Name"]: i["ID"]
             for i in os_json("image", "list", "--private")
@@ -569,7 +579,42 @@ def delete_own_leftovers(run: Run) -> None:
         run.note(f"could not clean up this run's instances: {type(e).__name__}")
 
 
-def summary(run: Run, ok: bool, crash: str | None) -> tuple[str, str]:
+def ready_body(
+    names: dict[str, str], in_use: dict[str, str] | None, details: str
+) -> str:
+    """The email when both images passed (maintainer, 2026-12-01: the full
+    report was too long for a run that worked; it stays in summary.txt).
+    The undo commands name the variables' values before the switch; when
+    those are unknown, or already the new images, the email links to the
+    variables page instead."""
+    lines = [
+        "Both images were created and passed their check. They are waiting "
+        "for you to look at them and deploy.",
+        "",
+        "Deployment is manual. Nothing changes until you run the two commands "
+        "below: new instances keep using the current images.",
+        "",
+        "To deploy, run:",
+        "",
+        promote_command(names),
+        "",
+    ]
+    if in_use and all(in_use.get(k) and in_use[k] != names[k] for k in KINDS):
+        lines += ["To undo, run:", "", promote_command(in_use), ""]
+    else:
+        lines += [
+            "Before you deploy, note the two values at "
+            f"https://github.com/{INSTANCES}/settings/variables/actions ; "
+            "to undo, set them back.",
+            "",
+        ]
+    lines.append(f"Details: {details}")
+    return "\n".join(lines)
+
+
+def summary(run: Run, ok: bool, crash: str | None) -> tuple[str, str, str]:
+    """Subject, email body, and the full report (written to summary.txt).
+    The email is the full report unless both images passed."""
     names = run.names
     if ok:
         subject = f"golden images ready: {names['vgpu']}, {names['regular']}"
@@ -603,7 +648,11 @@ def summary(run: Run, ok: bool, crash: str | None) -> tuple[str, str]:
         lines.append(run.inventory())
     except Exception as e:
         lines.append(f"(image inventory unavailable: {type(e).__name__})")
-    return subject, "\n".join(lines)
+    report = "\n".join(lines)
+    if not ok:
+        return subject, report, report
+    details = f"{run.dir / 'summary.txt'} on {os.uname().nodename}"
+    return subject, ready_body(names, run.in_use, details), report
 
 
 def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 — one run, in order, read top to bottom
@@ -696,7 +745,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 — on
         crash = f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}"
         delete_own_leftovers(run)
     finally:
-        subject, body = summary(run, ok, crash)
+        subject, body, report = summary(run, ok, crash)
+        try:
+            (run.dir / "summary.txt").write_text(report + "\n")
+        except OSError as e:
+            log(f"could not write summary.txt: {e}")
         email(subject, body)
         LOCK.unlink(missing_ok=True)
     return 0 if ok else 1
