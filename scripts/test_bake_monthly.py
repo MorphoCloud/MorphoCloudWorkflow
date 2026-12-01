@@ -26,7 +26,7 @@ DAY = 86400
     ("day", "expected"),
     [
         ("2027-01-02", True),  # a Saturday, day 2: the first scheduled run
-        ("2026-12-05", True),  # a Saturday, day 5 (skipped by the 21-day rule)
+        ("2026-12-05", True),  # a Saturday, day 5 (skipped by the 14-day rule)
         ("2027-05-01", True),  # a Saturday, day 1
         ("2027-02-06", True),  # a Saturday, day 6
         ("2026-12-01", False),  # the first Tuesday, the old rule
@@ -55,6 +55,18 @@ def test_december_is_skipped_and_january_runs_after_the_2026_12_01_bake():
     assert bm.recently_baked(last, _at("2026-12-05"))
     assert not bm.recently_baked(last, _at("2027-01-02"))
     assert not bm.recently_baked(None, _at("2027-01-02"))
+
+
+def test_a_run_that_succeeded_late_does_not_skip_the_next_month():
+    # A run starts on a first Saturday and succeeds after RUN_LIMIT (7 days);
+    # the next first Saturday comes 28 days after the first.
+    start = _at("2027-01-02")
+    late = start + bm.RUN_LIMIT
+    assert not bm.recently_baked(late, _at("2027-01-30"))  # 28 days, worst case
+
+
+def test_a_last_success_in_the_future_does_not_block_bakes():
+    assert not bm.recently_baked(_at("2027-03-01"), _at("2027-01-02"))
 
 
 def test_a_first_saturday_after_a_recent_success_does_not_bake(tmp_path, monkeypatch):

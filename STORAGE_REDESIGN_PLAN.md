@@ -717,7 +717,7 @@ switch of the image variables.
   goes on only when the day of the month is 7 or less: the first Saturday
   (maintainer, 2026-12-01: moved from the first Tuesday, starting January). (A
   cron line with both a day of the month and a weekday fires on either, so the
-  rule is in the script.) A first Saturday that comes less than 21 days after a
+  rule is in the script.) A first Saturday that comes less than 14 days after a
   successful run is skipped, with a line in `~/bake/cron.log` and no email: so
   the 2026-12-01 run stands for December, 2026-12-05 is skipped, and the first
   Saturday run is 2027-01-02. A run started by hand (`--now`) skips both rules.
@@ -857,7 +857,7 @@ switch of the image variables.
     into runner-1's managed block; `restore-instances-dispatcher.sh` copies
     `bake-monthly.py` to `~/bake/`;
   - `scripts/test_bake_monthly.py`: the first-Saturday rule (and the 28 to 35
-    day gaps), the 21-day rule, the overdue rule, the lock (free, alive, dead,
+    day gaps), the 14-day rule, the overdue rule, the lock (free, alive, dead,
     unreadable), names and flavors, retention, the leak sweep and the promotion
     command.
 

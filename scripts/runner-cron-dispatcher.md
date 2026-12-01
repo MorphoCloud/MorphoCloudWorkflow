@@ -64,7 +64,7 @@ which is why it stays in the workflows.
   (`STORAGE_REDESIGN_PLAN.md` decision 22), production only. Two lines in
   `instances-runner.crontab.extra`: every Saturday 08:00 UTC (the script goes on
   only on the first Saturday of the month, and not when a bake succeeded in the
-  last 21 days) and every Monday 09:00 UTC (`--overdue`). The restore script
+  last 14 days) and every Monday 09:00 UTC (`--overdue`). The restore script
   copies it to `~/bake/`; each run clones MWF `main` for `bake-image.sh`,
   `check-image.sh` and `cloud-config`. Its email goes through `admin-alert.yml`
   with `dispatch.pat`. Log: `~/bake/cron.log`, and `~/bake/runs/<date>/` for

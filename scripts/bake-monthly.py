@@ -9,7 +9,7 @@ Actions:
     0 9 * * 1   bake-monthly.py --overdue  # emails when no run succeeded in 36 days
 
 By hand: `bake-monthly.py --now` (skips the first-Saturday rule and the
-21-day rule).
+14-day rule).
 `touch ~/bake/STOP` ends a run at its next step.
 
 One run: clone MWF main once (its bake-image.sh, check-image.sh and
@@ -74,7 +74,9 @@ LEAK_AGE = 2 * 86400
 # A first Saturday that comes less than this long after a successful run is
 # skipped (maintainer, 2026-12-01: the schedule moved from the first Tuesday
 # to the first Saturday, starting January; the 2026-12-01 run is December's).
-RECENT_DAYS = 21
+# 14, not 21: a run may succeed up to RUN_LIMIT (7 days) after its Saturday,
+# and the next first Saturday can come 21 days after that.
+RECENT_DAYS = 14
 NO_HOST = 3  # check-image.sh: Jetstream2 gave no host, nothing was checked
 CHECK_FAILURES = 2  # a check that fails twice is the image's fault
 
@@ -90,8 +92,10 @@ def first_saturday(day: dt.date) -> bool:
 
 
 def recently_baked(last_success: float | None, now: float) -> bool:
-    """A run succeeded less than RECENT_DAYS ago: this month is done."""
-    return last_success is not None and now - last_success < RECENT_DAYS * 86400
+    """A run succeeded less than RECENT_DAYS ago: this month is done. A
+    time in the future (a wrong clock, a bad hand edit) does not count, so it
+    cannot block the bakes."""
+    return last_success is not None and 0 <= now - last_success < RECENT_DAYS * 86400
 
 
 def read_last_success() -> float | None:
