@@ -787,12 +787,22 @@ switch of the image variables.
   `gh workflow run admin-alert.yml -f subject=… -f body=…` with runner-1's
   dispatcher token (no new credential). It is sent on any exit, including a
   crash or a SIGTERM. An email that cannot be sent (token expired, GitHub down)
-  is logged in `~/bake/mail-failures.log`, which the overdue email quotes. It
+  is logged in `~/bake/mail-failures.log`, which the overdue email quotes. The
+  full report of every run is written to `~/bake/runs/<date>/summary.txt`. It
   gives:
   - the two image names and the MWF and exosphere revisions;
   - the check results;
   - the tries and failures, with the evidence file names;
   - the promotion command.
+
+  When both images pass (maintainer, 2026-12-01: the full report was too long
+  for a run that worked), the email is short: both images were created and
+  passed their check and are waiting for the maintainer to look at them and
+  deploy; the two commands that deploy them; the two commands that undo it (the
+  variables' values before the run, or, when the runner cannot read them, a link
+  to the repository's variables page); and the path of `summary.txt`. An email
+  for a run that failed or crashed is the full report.
+
 - **A bake that never happens:** a second crontab line, every Monday, runs
   `bake-monthly.py --overdue`. It emails when the last successful run (both
   images baked and checked; the script then writes the time in epoch seconds to

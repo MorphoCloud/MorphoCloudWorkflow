@@ -145,6 +145,62 @@ def test_promote_command_names_both_variables():
     assert "MORPHOCLOUD_IMAGE_REGULAR" in cmd
 
 
+NEW = {
+    "vgpu": "morphocloud-share-vgpu-20261201",
+    "regular": "morphocloud-share-regular-20261201",
+}
+OLD = {
+    "vgpu": "morphocloud-share-vgpu-20261124",
+    "regular": "morphocloud-share-regular-20261124",
+}
+
+
+def test_ready_email_gives_deploy_and_undo_commands():
+    body = bm.ready_body(NEW, OLD, "/x/summary.txt on runner")
+    deploy, undo = body.split("To undo, run:")
+    assert "waiting for you to look at them and deploy" in deploy
+    assert bm.promote_command(NEW) in deploy
+    assert bm.promote_command(OLD) in undo
+    assert body.endswith("Details: /x/summary.txt on runner")
+
+
+@pytest.mark.parametrize("in_use", [None, NEW, {"vgpu": OLD["vgpu"], "regular": ""}])
+def test_ready_email_links_the_variables_page_when_the_old_values_are_unknown(in_use):
+    body = bm.ready_body(NEW, in_use, "d")
+    assert "To undo, run:" not in body
+    assert "https://github.com/MorphoCloud/Instances/settings/variables/actions" in body
+    assert bm.promote_command(NEW) in body
+
+
+def _run(tmp_path, monkeypatch):
+    run = bm.Run(dt.date(2026, 12, 1), tmp_path)
+    monkeypatch.setattr(run, "inventory", lambda: "6 golden images")
+    run.note("pruning skipped: the image variables could not be read")
+    return run
+
+
+def test_a_run_that_worked_emails_the_short_body_and_keeps_the_full_report(
+    tmp_path, monkeypatch
+):
+    run = _run(tmp_path, monkeypatch)
+    run.state = dict.fromkeys(bm.KINDS, "done")
+    subject, body, report = bm.summary(run, True, None)
+    assert subject.startswith("golden images ready")
+    assert "pruning" not in body
+    assert "What happened" not in body
+    assert "pruning skipped" in report
+    assert str(tmp_path / "summary.txt") in body
+
+
+def test_a_run_that_failed_emails_the_full_report(tmp_path, monkeypatch):
+    run = _run(tmp_path, monkeypatch)
+    run.state = {"vgpu": "done", "regular": "failed"}
+    subject, body, report = bm.summary(run, False, None)
+    assert subject.startswith("golden-image bake did not finish")
+    assert body == report
+    assert "What happened" in body
+
+
 def test_a_child_that_times_out_gets_sigterm_so_its_own_cleanup_runs(tmp_path):
     """check-image.sh deletes its instance in an EXIT trap; a SIGKILL would
     skip it. The whole process group gets SIGTERM first."""
