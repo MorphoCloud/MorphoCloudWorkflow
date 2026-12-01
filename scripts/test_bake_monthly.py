@@ -159,6 +159,7 @@ def test_ready_email_gives_deploy_and_undo_commands():
     body = bm.ready_body(NEW, OLD, "/x/summary.txt on runner")
     deploy, undo = body.split("To undo, run:")
     assert "waiting for you to look at them and deploy" in deploy
+    assert "Deployment is manual. Nothing changes until you run" in deploy
     assert bm.promote_command(NEW) in deploy
     assert bm.promote_command(OLD) in undo
     assert body.endswith("Details: /x/summary.txt on runner")

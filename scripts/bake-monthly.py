@@ -591,6 +591,9 @@ def ready_body(
         "Both images were created and passed their check. They are waiting "
         "for you to look at them and deploy.",
         "",
+        "Deployment is manual. Nothing changes until you run the two commands "
+        "below: new instances keep using the current images.",
+        "",
         "To deploy, run:",
         "",
         promote_command(names),

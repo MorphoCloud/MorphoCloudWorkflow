@@ -798,10 +798,12 @@ switch of the image variables.
   When both images pass (maintainer, 2026-12-01: the full report was too long
   for a run that worked), the email is short: both images were created and
   passed their check and are waiting for the maintainer to look at them and
-  deploy; the two commands that deploy them; the two commands that undo it (the
-  variables' values before the run, or, when the runner cannot read them, a link
-  to the repository's variables page); and the path of `summary.txt`. An email
-  for a run that failed or crashed is the full report.
+  deploy; that deployment is manual and nothing changes until the maintainer
+  runs the commands (maintainer, 2026-12-01: "I may forget"); the two commands
+  that deploy them; the two commands that undo it (the variables' values before
+  the run, or, when the runner cannot read them, a link to the repository's
+  variables page); and the path of `summary.txt`. An email for a run that failed
+  or crashed is the full report.
 
 - **A bake that never happens:** a second crontab line, every Monday, runs
   `bake-monthly.py --overdue`. It emails when the last successful run (both
