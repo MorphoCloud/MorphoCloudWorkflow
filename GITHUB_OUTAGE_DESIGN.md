@@ -22,6 +22,9 @@ start the workflows that new issues should start:
   #401 within 10 minutes either. GitHub then acted on it late (first label
   19:08), and the request handler **rejected** it (19:13): the member already
   had another open request. So a late handler run does not always validate.
+- The same member pressed Create a third time at 19:21 (#403). By then GitHub
+  was starting workflows again: the handler validated it in 18 seconds and the
+  instance was created. #403 is the normal case the tests compare against.
 - Commands on existing issues (`/delete_instance` on #397) still started, about
   70 seconds late.
 
@@ -112,9 +115,12 @@ push.
   `https://www.githubstatus.com/api/v2/components.json` and checks that all four
   names exist. If GitHub renames or removes one, the admins get one email (and
   one a day while it lasts), because a renamed component would otherwise stop
-  raising banners without any error. Checked 2026-12-02: all four exist. If
-  `components.json` itself cannot be read, the worker logs it, sends no email,
-  and tries again at the next hour.
+  raising banners without any error. Checked 2026-12-02: all four exist.
+  `components_checked_at` is set only by a successful read; `components_missing`
+  is replaced by each successful read (empty when all four exist); an email goes
+  out when it is not empty and `components_emailed_at` is 24 hours old or unset.
+  If `components.json` itself cannot be read, the worker logs it, sends no
+  email, and tries again at the next hour.
 - **Wording:** fixed text in the portal, never GitHub's text. It is the title of
   discussion #402 with "its Actions service" made "its services", because the
   banner also goes up for Webhooks, Issues and API Requests incidents
@@ -189,7 +195,7 @@ one category in every count:
 | Signature                | Evidence                                                                                                                                                                          |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `github.late_validation` | failure text "no result from the request handler (last state: waiting)" **and** the handler's "Instance request validated" comment was posted after the portal gave up (#399)     |
-| `github.not_started`     | the same failure text **and** the request handler left no output on the issue before the portal gave up (#400, #401)                                                              |
+| `github.not_started`     | the same failure text **and** the request handler left no output on the issue strictly before the portal gave up; output at or after that moment is late (#400, #401)             |
 | `github.api_5xx`         | the failure text (opening the issue, posting `/create`) matches the existing `github.api_5xx` pattern                                                                             |
 | `unclassified`           | anything else, on purpose: for example the handler left output in time but no result came; the incident is still written, and the handler's own failed run is also a run incident |
 
@@ -201,11 +207,18 @@ number. The harvester reads the issue's timeline instead (it already fetches
 timelines for run incidents), every page (`per_page=100`, following the `next`
 links).
 
-Only the **request handler's own output** counts, by `github-actions[bot]`:
+Only the **request handler's own output** counts, and only with the actor
+`github-actions[bot]`:
 
-- the rename to `MC-Individual-<n>`;
-- its result comment: `### Validation Results` (validated or not) or
-  `### Instance Request Rejected`.
+- a `renamed` event whose new title is exactly `MC-Individual-<n>` for this
+  issue's number (a member renaming their own issue does not count);
+- a comment whose body starts with `### Validation Results` (validated or not)
+  or `### Instance Request Rejected`.
+
+The two headings and the title pattern live in `incident-sources.yml`. A test
+checks each against `on-instance-request-opened.yml`'s source, as the existing
+`refusal_errors` test does, so a heading edited in the handler fails a test
+instead of quietly turning `not_started` into `unclassified`.
 
 Other workflows' events do not count: `label-portal-request.yml`'s labels (by
 `morphocloud-workflow-app[bot]`) and the runner-dispatched
@@ -227,6 +240,15 @@ signature is final. The re-check list holds only `portal_request` incidents
 younger than 72 hours, one timeline read each per cycle; it is empty except
 after a GitHub outage (3 entries on 2026-12-02).
 
+**One clock.** Both 72-hour windows (this re-check and the `attention` entry
+below) run from the portal's `request-failed` time. A validation that arrives
+more than 72 hours after the portal gave up is never seen; that is accepted.
+
+**A failed timeline read** (5xx, rate limit, timeout; likely during a GitHub
+outage) changes nothing: the entry stays, the signature is not finalized, and
+the next cycle tries again. A signature is finalized, and an entry removed for
+age, only by a successful read made after the 72 hours.
+
 An open GitHub incident on the status page is **context, never evidence**: a
 request can fail during a GitHub incident for another reason.
 
@@ -243,18 +265,28 @@ list in `state/harvester.json`. The watchdog (`watchdog.yml` in
 MorphoCloud/Incidents) already reads that file on a 6-hourly GitHub schedule and
 emails the admins when something is wrong. It also emails while the `attention`
 list is not empty. Each entry in the email: issue number, member, "validated at
-<time>, no instance started", and "this reminder stops at <validation + 72
+<time>, no create started", and "this reminder stops at <request-failed + 72
 hours>". The watchdog keeps no state, so it repeats the email at each run until
 the entry leaves the list; the stop time is in every email, so no separate last
 email is needed. An admin then posts `/create` or tells the member.
 
-**"No instance started"** is read from the create workflow's own output, not
-from comments: the entry leaves the list when the issue gets the
-`request:approved` label or a `### Instance Creation Progress` comment after the
-validation (on #399: 19:19:55 and 19:20:00), or when the issue is closed, or 72
-hours after the validation. A `/create` comment that GitHub never acts on
-therefore keeps the entry, which is what an admin needs to know. The check uses
-the same timeline read as the re-check above.
+**"No create started"** is read from the create workflow's own output, not from
+comments, and only from events after the validation comment: the entry leaves
+the list when the issue gets the `request:approved` label or a
+`### Instance Creation Progress` comment (on #399: 19:19:55 and 19:20:00), or
+when the issue is closed, or at request-failed + 72 hours.
+
+- `request:approved` is added by the create action when provisioning begins
+  (`.github/actions/create-instance`, "Add request:approved label"), and by
+  `update-approval` when an admin approves. It marks a create that **started**,
+  not a finished instance. That is the question here: did anyone act on the
+  validated request. A create that starts and then fails is its own run
+  incident, and the member sees its failure on the issue. An admin adding the
+  label by hand has also acted.
+- A `/create` comment that GitHub never acts on keeps the entry, which is what
+  an admin needs to know.
+
+The check uses the same timeline read as the re-check above.
 
 A member can wait 6 hours or more this way (GitHub runs scheduled workflows only
 a few times a day). That is why the portal-side fix under "Not in this design"
@@ -322,8 +354,8 @@ pages).
 4. #401, rejected after the portal gave up: `github.not_started`, no `attention`
    entry.
 5. A late validation, then a `/create` comment with no create output, the issue
-   left open: the entry stays, and leaves at validation + 72 hours; every email
-   names that stop time.
+   left open: the entry stays, and leaves at request-failed + 72 hours; every
+   email names that stop time.
 6. A comment quoting `/create` (`> /create`) or any other comment: the entry
    stays.
 7. Only `update-request-status-label.yml`'s `status:` label and the label
@@ -331,8 +363,18 @@ pages).
 8. Handler output (the rename) before the portal gave up, no result in time: a
    `portal_request` incident with signature `unclassified`.
 9. A timeline longer than one page: the handler output on page 2 is found.
-10. A `request-failed` "opening the issue: HTTP 502": `github.api_5xx`.
-11. `--rederive` keeps `portal_request` incidents unchanged, signature included.
+10. Handler output at exactly the portal's give-up time: late
+    (`github.not_started`).
+11. A member's rename to `MC-Individual-<n>`: does not count.
+12. A failed timeline read: the entry stays, the signature is not finalized;
+    after 72 hours with failed reads, still kept until one successful read.
+13. After 72 hours and a successful read: the entry leaves the re-check list and
+    its timeline is no longer read.
+14. The `attention` email's stop time is exactly request-failed + 72 hours.
+15. The handler headings and title pattern in `incident-sources.yml` are found
+    in `on-instance-request-opened.yml`.
+16. A `request-failed` "opening the issue: HTTP 502": `github.api_5xx`.
+17. `--rederive` keeps `portal_request` incidents unchanged, signature included.
 
 **Backtest:** run the new harvester against the store's existing
 `portal/*.jsonl` (all audit rows since the portal began) in dry-run mode and
@@ -347,8 +389,8 @@ reads the list before the harvester writes any of them.
    restore the URL; amm554 sees it gone; "down" email. Every signed-in member
    sees the banner during those 5 minutes, so this runs at a quiet hour.
 2. Harvester: the backtest above, then one live cycle; the 2026-12-02 incidents
-   (#399, #400, #401) appear in MorphoCloud/Incidents with the expected
-   signatures.
+   (#399, #400, #401; #403 did not fail) appear in MorphoCloud/Incidents with
+   the expected signatures.
 
 ## Delivery
 
