@@ -80,27 +80,41 @@ push.
 - **Qualifying incident:** an unresolved incident whose `components` list has a
   component whose `name` is exactly one of the four (case-sensitive). The banner
   is about GitHub, not about one incident.
+- **State:** one permanent row in `github_status`, never deleted. Banner part:
+  `banner_since` (NULL when no banner is up) and `incidents` (the qualifying
+  incidents' ids and names). Feed part, kept whether or not a banner is up:
+  `last_read_ok`, `unreadable_since`, `unreadable_emailed`. Component check:
+  `components_checked_at`, `components_missing`, `components_emailed_at`.
 - **Banner on:** the first read with at least one qualifying incident. The
-  worker stores the ids and names of every qualifying incident in
-  `github_status` (one row) and the time the banner went up.
+  worker sets `banner_since` and `incidents`.
 - **While on:** each read replaces the stored list of qualifying incidents. One
   incident resolving while another still qualifies keeps the banner up; the
   change writes one `github-banner-incidents` audit row (the new list) and no
   email.
-- **Banner off:** the first read that answers with no qualifying incident.
-- **Feed unreadable** (timeout, error, not JSON): nothing changes. A banner that
-  is up stays up; no banner is raised. The worker logs each failure. When the
-  feed has been unreadable for 60 minutes or more, the admins get one email; one
-  more when it answers again.
+- **Banner off:** the first read that answers with no qualifying incident. The
+  worker sets `banner_since` and `incidents` to NULL; the feed and component
+  fields stay.
+- **Feed unreadable** (timeout, error, not JSON): the banner part does not
+  change. A banner that is up stays up; no banner is raised. The worker logs
+  each failure and sets `unreadable_since` at the first one. When
+  `unreadable_since` is 60 minutes or more ago and `unreadable_emailed` is not
+  set, the admins get one email and the worker sets `unreadable_emailed`. The
+  first successful read clears both, and sends one more email if
+  `unreadable_emailed` was set. This works the same with or without a banner.
 - **Banner age limit:** a banner with no successful read for 12 hours comes down
   (audit row `github-banner-off`, detail "feed unreadable 12 h"; one admin
   email). Without this, an incident that resolves while the feed is unreadable
-  would leave the banner up for good.
+  would leave the banner up for good. If the feed answers later and a qualifying
+  incident is still open, the banner goes up again as a new banner (new
+  `banner_since`, new "on" email); its `github-banner-on` row says "again after
+  the age limit", so the record does not read as two outages.
 - **Component names:** once a day the worker reads
   `https://www.githubstatus.com/api/v2/components.json` and checks that all four
   names exist. If GitHub renames or removes one, the admins get one email (and
   one a day while it lasts), because a renamed component would otherwise stop
-  raising banners without any error. Checked 2026-12-02: all four exist.
+  raising banners without any error. Checked 2026-12-02: all four exist. If
+  `components.json` itself cannot be read, the worker logs it, sends no email,
+  and tries again at the next hour.
 - **Wording:** fixed text in the portal, never GitHub's text. It is the title of
   discussion #402 with "its Actions service" made "its services", because the
   banner also goes up for Webhooks, Issues and API Requests incidents
@@ -138,7 +152,7 @@ whether this signal may raise the banner.
 
 | Change                                                               | File                                                  |
 | -------------------------------------------------------------------- | ----------------------------------------------------- |
-| `github_status` table (id 1, incidents JSON, since, last_read_ok)    | `app/db.py`                                           |
+| `github_status` table: one permanent row, the fields under "State"   | `app/db.py`                                           |
 | `set_github_status`, `clear_github_status` (each with its audit row) | `app/db.py`                                           |
 | `active_messages` returns the automatic banner first                 | `app/db.py`                                           |
 | `check_github_status` every 120 s; component-name check once a day   | `admin/worker.py`                                     |
@@ -172,29 +186,46 @@ involved; course repositories are not.
 Assigned in this order. All are in the existing `github.*` group, so "GitHub" is
 one category in every count:
 
-| Signature                | Evidence                                                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `github.late_validation` | failure text "no result from the request handler (last state: waiting)" **and** the handler's "Instance request validated" comment was posted after the portal gave up (#399) |
-| `github.not_started`     | the same failure text **and** the issue timeline has no event by a workflow bot before the portal gave up (#400, #401)                                                        |
-| `github.api_5xx`         | the failure text (opening the issue, posting `/create`) matches the existing `github.api_5xx` pattern                                                                         |
-| `unclassified`           | anything else, on purpose: for example a workflow acted on the issue in time but no result came; that handler's own failed run is already a run incident                      |
+| Signature                | Evidence                                                                                                                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `github.late_validation` | failure text "no result from the request handler (last state: waiting)" **and** the handler's "Instance request validated" comment was posted after the portal gave up (#399)     |
+| `github.not_started`     | the same failure text **and** the request handler left no output on the issue before the portal gave up (#400, #401)                                                              |
+| `github.api_5xx`         | the failure text (opening the issue, posting `/create`) matches the existing `github.api_5xx` pattern                                                                             |
+| `unclassified`           | anything else, on purpose: for example the handler left output in time but no result came; the incident is still written, and the handler's own failed run is also a run incident |
 
 **How "did GitHub start anything" is answered.** Not from the Actions run list:
 a run's `display_title` is the issue's title, and until the request handler
 renames the issue (to `MC-Individual-<n>`) every request is titled "Individual
 Instance Request" (checked 2026-12-02), so runs cannot be matched to an issue
-number. The harvester reads the issue instead, which it already fetches for run
-incidents: the timeline's events whose actor is a workflow bot
-(`github-actions[bot]` or `morphocloud-workflow-app[bot]`: labels, renames,
-comments, closing) and the bot comments. The first such event's time says when
-GitHub first acted on the issue; the validation comment (the same
-`### Validation Results` / "Instance request validated" text the portal looks
-for) says whether it was validated, and when.
+number. The harvester reads the issue's timeline instead (it already fetches
+timelines for run incidents), every page (`per_page=100`, following the `next`
+links).
 
-GitHub may act hours late, so the incident is re-checked every cycle for 24
-hours: `github.not_started` becomes `github.late_validation` when a late
-validation comment appears. A late rejection (#401) stays `github.not_started`;
-the record keeps the late result. After 24 hours the signature is final.
+Only the **request handler's own output** counts, by `github-actions[bot]`:
+
+- the rename to `MC-Individual-<n>`;
+- its result comment: `### Validation Results` (validated or not) or
+  `### Instance Request Rejected`.
+
+Other workflows' events do not count: `label-portal-request.yml`'s labels (by
+`morphocloud-workflow-app[bot]`) and the runner-dispatched
+`update-request-status-label.yml`, which adds `status:` labels to any request on
+its own schedule. The 2026-12-02 timelines (REST, both logins with the `[bot]`
+suffix) show the handler's output for #399 (rename 17:23:44, validation
+17:24:06), #400 (rejected 19:12:19, no rename) and #403 (rename 19:22:11,
+validation 19:22:29), and the label workflow's labels on all three.
+
+The first handler output says when GitHub ran the handler; the validation
+comment (the same text the portal looks for) says whether the request was
+validated, and when.
+
+GitHub may run the handler hours late, so the incident is re-checked every cycle
+for 72 hours: `github.not_started` becomes `github.late_validation` when a late
+validation comment appears. A late rejection (#400, #401) stays
+`github.not_started`; the record keeps the late result. After 72 hours the
+signature is final. The re-check list holds only `portal_request` incidents
+younger than 72 hours, one timeline read each per cycle; it is empty except
+after a GitHub outage (3 entries on 2026-12-02).
 
 An open GitHub incident on the status page is **context, never evidence**: a
 request can fail during a GitHub incident for another reason.
@@ -211,14 +242,19 @@ So the harvester tells the admins. It adds the incident to a new `attention`
 list in `state/harvester.json`. The watchdog (`watchdog.yml` in
 MorphoCloud/Incidents) already reads that file on a 6-hourly GitHub schedule and
 emails the admins when something is wrong. It also emails while the `attention`
-list is not empty (issue number, member, "validated at <time>, no `/create`").
-The watchdog keeps no state, so it repeats the email at each run until the entry
-leaves the list. An admin then posts `/create` or tells the member. The entry
-leaves the list when the issue gets a `/create` comment, is closed, or 72 hours
-after the validation; the last email says the entry is being dropped. So an
-admin who handles it another way (tells the member and leaves the issue open)
-gets at most 72 hours of repeats. The removal check is one comments read per
-entry per cycle, for a list that is empty except after a GitHub outage.
+list is not empty. Each entry in the email: issue number, member, "validated at
+<time>, no instance started", and "this reminder stops at <validation + 72
+hours>". The watchdog keeps no state, so it repeats the email at each run until
+the entry leaves the list; the stop time is in every email, so no separate last
+email is needed. An admin then posts `/create` or tells the member.
+
+**"No instance started"** is read from the create workflow's own output, not
+from comments: the entry leaves the list when the issue gets the
+`request:approved` label or a `### Instance Creation Progress` comment after the
+validation (on #399: 19:19:55 and 19:20:00), or when the issue is closed, or 72
+hours after the validation. A `/create` comment that GitHub never acts on
+therefore keeps the entry, which is what an admin needs to know. The check uses
+the same timeline read as the re-check above.
 
 A member can wait 6 hours or more this way (GitHub runs scheduled workflows only
 a few times a day). That is why the portal-side fix under "Not in this design"
@@ -237,11 +273,11 @@ cannot re-derive.
 | Change                                                | File                                   |
 | ----------------------------------------------------- | -------------------------------------- |
 | `portal_request` incidents from `request-failed` rows | `scripts/harvest-incidents.py`         |
-| 24-hour re-check list in `state/portal-requests.json` | `scripts/harvest-incidents.py`         |
+| 72-hour re-check list in `state/portal-requests.json` | `scripts/harvest-incidents.py`         |
 | `attention` list in `state/harvester.json`            | `scripts/harvest-incidents.py`         |
 | email while the `attention` list is not empty         | `watchdog.yml` (MorphoCloud/Incidents) |
 | `github.not_started`, `github.late_validation`        | `incident-signatures.yml`              |
-| `portal_request` kind; the workflow bots' logins      | `incident-sources.yml`                 |
+| `portal_request` kind; the handler output markers     | `incident-sources.yml`                 |
 | tests (below)                                         | `scripts/test_harvest_incidents.py`    |
 
 ## Tests
@@ -257,31 +293,46 @@ cannot re-derive.
 5. Two qualifying incidents; the first resolves: banner stays, one
    `github-banner-incidents` row, no email; the second resolves: banner off.
 6. Feed unreadable for 59 minutes: state unchanged, no email; at 60 minutes: one
-   email; at 12 hours with a banner up: banner off, one row, one email.
-7. `components.json` without `Webhooks`: one email; the next day again; with all
-   four: none.
-8. `replace_messages` (the runner's push) leaves the automatic banner in place.
-9. `active_messages` returns the automatic banner first, also with `github_id`
-   None (the assistant's call).
-10. A request expiring in state `waiting` writes `github-not-started`; one
+   email; at 12 hours with a banner up: banner off, one row, one email; the feed
+   back with the incident still open: banner on again, "again after the age
+   limit".
+7. Feed unreadable for 60 minutes with **no** banner: one email; the first good
+   read: one more email; `unreadable_since` cleared.
+8. `components.json` without `Webhooks`: one email; the next day again; with all
+   four: none. `components.json` unreadable: no email, retried an hour later.
+9. `replace_messages` (the runner's push) leaves the automatic banner in place.
+10. `active_messages` returns the automatic banner first, also with `github_id`
+    None (the assistant's call).
+11. A request expiring in state `waiting` writes `github-not-started`; one
     expiring in `opening` does not.
 
 **Harvester (pytest, no network):** fixtures from 2026-12-02's real audit rows.
 
-1. #400, no workflow-bot event: `github.not_started`.
+Timelines are fixtures taken from the real #399, #400, #401 and #403 (REST, all
+pages).
+
+1. #400, the label workflow's labels at 18:59 but no handler output before the
+   portal gave up (18:49), rejected 19:12: `github.not_started`, no `attention`
+   entry.
 2. #399, validated 17:24 after the portal gave up (16:57):
-   `github.late_validation`, one `attention` entry; the entry leaves when the
-   issue gets `/create` (19:18).
+   `github.late_validation`, one `attention` entry; the entry leaves at the
+   `request:approved` label (19:19:55).
 3. #399 seen first before the late validation, then after: moves from
-   `github.not_started` to `github.late_validation`; final after 24 hours.
-4. #401, first bot event 19:08 after the portal gave up, then rejected:
-   `github.not_started`, no `attention` entry.
-5. A late validation with no `/create` and the issue left open: the entry leaves
-   after 72 hours, with one last email.
-6. A workflow-bot event before the portal gave up, no validation in time:
-   `unclassified`.
-7. A `request-failed` "opening the issue: HTTP 502": `github.api_5xx`.
-8. `--rederive` keeps `portal_request` incidents unchanged, signature included.
+   `github.not_started` to `github.late_validation`; final after 72 hours.
+4. #401, rejected after the portal gave up: `github.not_started`, no `attention`
+   entry.
+5. A late validation, then a `/create` comment with no create output, the issue
+   left open: the entry stays, and leaves at validation + 72 hours; every email
+   names that stop time.
+6. A comment quoting `/create` (`> /create`) or any other comment: the entry
+   stays.
+7. Only `update-request-status-label.yml`'s `status:` label and the label
+   workflow's labels before the portal gave up: still `github.not_started`.
+8. Handler output (the rename) before the portal gave up, no result in time: a
+   `portal_request` incident with signature `unclassified`.
+9. A timeline longer than one page: the handler output on page 2 is found.
+10. A `request-failed` "opening the issue: HTTP 502": `github.api_5xx`.
+11. `--rederive` keeps `portal_request` incidents unchanged, signature included.
 
 **Backtest:** run the new harvester against the store's existing
 `portal/*.jsonl` (all audit rows since the portal began) in dry-run mode and
