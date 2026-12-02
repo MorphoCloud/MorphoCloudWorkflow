@@ -236,13 +236,18 @@ GitHub may run the handler hours late, so the incident is re-checked every cycle
 for 72 hours: `github.not_started` becomes `github.late_validation` when a late
 validation comment appears. A late rejection (#400, #401) stays
 `github.not_started`; the record keeps the late result. After 72 hours the
-signature is final. The re-check list holds only `portal_request` incidents
-younger than 72 hours, one timeline read each per cycle; it is empty except
-after a GitHub outage (3 entries on 2026-12-02).
+signature is final. The re-check list holds every `portal_request` incident that
+is **not yet final**: younger than 72 hours, or older with no successful read
+since its 72 hours ended. One timeline read each per cycle; the list is empty
+except after a GitHub outage (3 entries on 2026-12-02).
 
 **One clock.** Both 72-hour windows (this re-check and the `attention` entry
-below) run from the portal's `request-failed` time. A validation that arrives
-more than 72 hours after the portal gave up is never seen; that is accepted.
+below) run from the portal's `request-failed` time, the `ts` of that audit row
+(the portal's clock). "Before the portal gave up" compares that time with
+GitHub's event times in whole seconds; the same second counts as late. A
+validation that arrives more than 72 hours after the portal gave up is never
+seen, and one that arrives just before gets reminders for only the time left;
+both are accepted.
 
 **A failed timeline read** (5xx, rate limit, timeout; likely during a GitHub
 outage) changes nothing: the entry stays, the signature is not finalized, and
@@ -271,18 +276,20 @@ the entry leaves the list; the stop time is in every email, so no separate last
 email is needed. An admin then posts `/create` or tells the member.
 
 **"No create started"** is read from the create workflow's own output, not from
-comments, and only from events after the validation comment: the entry leaves
-the list when the issue gets the `request:approved` label or a
-`### Instance Creation Progress` comment (on #399: 19:19:55 and 19:20:00), or
-when the issue is closed, or at request-failed + 72 hours.
+comments or labels: the entry leaves the list when the issue gets a
+`### Instance Creation Progress` comment by `github-actions[bot]` after the
+validation comment (on #399: 19:20:00), or when the issue is closed, or at
+request-failed + 72 hours.
 
-- `request:approved` is added by the create action when provisioning begins
-  (`.github/actions/create-instance`, "Add request:approved label"), and by
-  `update-approval` when an admin approves. It marks a create that **started**,
-  not a finished instance. That is the question here: did anyone act on the
-  validated request. A create that starts and then fails is its own run
-  incident, and the member sees its failure on the issue. An admin adding the
-  label by hand has also acted.
+- Not the `request:approved` label. On individual requests the create action
+  adds it when provisioning begins (#399: 19:19:55, #403: 19:23:32, both after
+  `/create`), but `update-approval` and `approve-workshop.yml` add it on an
+  admin approval with no create, and a label already on the issue leaves no new
+  `labeled` event when it is added again. The progress comment has neither
+  problem.
+- A create that starts and then fails still posted its progress comment, so the
+  entry leaves; that failure is its own run incident, and the member sees it on
+  the issue.
 - A `/create` comment that GitHub never acts on keeps the entry, which is what
   an admin needs to know.
 
@@ -348,7 +355,8 @@ pages).
    entry.
 2. #399, validated 17:24 after the portal gave up (16:57):
    `github.late_validation`, one `attention` entry; the entry leaves at the
-   `request:approved` label (19:19:55).
+   `### Instance Creation Progress` comment (19:20:00), not at the
+   `request:approved` label 5 seconds earlier.
 3. #399 seen first before the late validation, then after: moves from
    `github.not_started` to `github.late_validation`; final after 72 hours.
 4. #401, rejected after the portal gave up: `github.not_started`, no `attention`
@@ -363,9 +371,10 @@ pages).
 8. Handler output (the rename) before the portal gave up, no result in time: a
    `portal_request` incident with signature `unclassified`.
 9. A timeline longer than one page: the handler output on page 2 is found.
-10. Handler output at exactly the portal's give-up time: late
-    (`github.not_started`).
-11. A member's rename to `MC-Individual-<n>`: does not count.
+10. Handler output in the same second as the portal's give-up time: late
+    (`github.not_started`); one second earlier: in time. One-second values.
+11. A member's rename to `MC-Individual-<n>`, or a rename by
+    `github-actions[bot]` to another issue's number: does not count.
 12. A failed timeline read: the entry stays, the signature is not finalized;
     after 72 hours with failed reads, still kept until one successful read.
 13. After 72 hours and a successful read: the entry leaves the re-check list and
