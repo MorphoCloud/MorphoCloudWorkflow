@@ -1,8 +1,9 @@
 # GitHub Outages — Design Note
 
-**Status (2026-12-02):** design only, awaiting the maintainer's approval. No
-code until it is approved. The two recommendations below were chosen by the
-maintainer on 2026-12-02 ("go with your recommendations").
+**Status (2026-12-02):** approved by the maintainer on 2026-12-02, after four
+review rounds on PR #490. Part 1 (the portal) is built first. The two
+recommendations below were chosen by the maintainer the same day ("go with your
+recommendations").
 
 ## Why
 
