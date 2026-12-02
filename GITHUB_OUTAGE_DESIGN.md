@@ -104,7 +104,8 @@ push.
 - **Wording:** fixed text in the portal, never GitHub's text. It is the title of
   discussion #402 with "its Actions service" made "its services", because the
   banner also goes up for Webhooks, Issues and API Requests incidents
-  (**maintainer to confirm**). The banner's **More** link goes to
+  (maintainer, 2026-12-02: the banner only needs to say that GitHub has
+  problems, not which ones). The banner's **More** link goes to
   `https://www.githubstatus.com`:
 
   > GitHub has intermittent problems with its services, which MorphoCloud uses
