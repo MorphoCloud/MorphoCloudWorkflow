@@ -52,6 +52,13 @@ Two gaps showed:
 2. **Which GitHub components count:** `Actions`, `Webhooks`, `Issues`,
    `API Requests`. Every other component (Copilot, Pages, Packages, Codespaces,
    and so on) is ignored.
+3. **Recovered components do not count** (maintainer, 2026-12-02, after
+   approval): a counted component that the incident lists as `operational` does
+   not hold the banner up. On 2026-12-02 GitHub's 19:52 update said Actions had
+   fully recovered, and the feed listed all four of the incident's components as
+   `operational`, but the incident stayed open (`investigating`) for delayed
+   notifications. Under the first rule the banner would have stayed up after
+   GitHub worked again.
 
 ## Actors
 
@@ -82,8 +89,9 @@ push.
   `https://www.githubstatus.com/api/v2/incidents/unresolved.json`. The portal VM
   reaches it (checked 2026-12-02: HTTP 200).
 - **Qualifying incident:** an unresolved incident whose `components` list has a
-  component whose `name` is exactly one of the four (case-sensitive). The banner
-  is about GitHub, not about one incident.
+  component whose `name` is exactly one of the four (case-sensitive) and whose
+  `status` is not `operational` (decision 3; a component with no `status` counts
+  as affected). The banner is about GitHub, not about one incident.
 - **State:** one permanent row in `github_status`, never deleted. Banner part:
   `banner_since` (NULL when no banner is up) and `incidents` (the qualifying
   incidents' ids and names). Feed part, kept whether or not a banner is up:
@@ -328,7 +336,8 @@ cannot re-derive.
    one email.
 2. The same feed again: no new row, no new email.
 3. An incident with only `Copilot`: no banner. One with `actions` (wrong case):
-   no banner.
+   no banner. An open incident whose counted components are all `operational`
+   (the 2026-12-02 19:52 feed): no banner, and a banner that is up comes down.
 4. Feed resolved: banner off, one `github-banner-off` row, one email.
 5. Two qualifying incidents; the first resolves: banner stays, one
    `github-banner-incidents` row, no email; the second resolves: banner off.
