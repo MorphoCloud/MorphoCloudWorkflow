@@ -57,8 +57,11 @@ Two gaps showed:
    not hold the banner up. On 2026-12-02 GitHub's 19:52 update said Actions had
    fully recovered, and the feed listed all four of the incident's components as
    `operational`, but the incident stayed open (`investigating`) for delayed
-   notifications. Under the first rule the banner would have stayed up after
-   GitHub worked again.
+   notifications. Under the approved rule the banner would have stayed up after
+   GitHub worked again. A component with no `status` counts as affected. Every
+   status other than `operational` counts, including `under_maintenance`: a
+   maintenance that GitHub lists in an unresolved incident can also slow
+   MorphoCloud's actions.
 
 ## Actors
 
