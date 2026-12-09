@@ -289,6 +289,18 @@ MORPHOCLOUD_UU
   ) || echo "WARNING: could not turn on background security updates"
 fi
 
+# No "Relogin or restarts required!" pop-up (STORAGE_REDESIGN_PLAN.md, decision
+# 20). After each package update needrestart lists the desktop processes still
+# using a replaced file and, with sendnotify on, tells the member by desktop
+# notification, terminal message and local mail. The next shelve/unshelve
+# restarts those processes anyway. sendnotify gates only those messages:
+# needrestart's service restarts and its kernel and microcode checks are
+# unchanged. Ubuntu's needrestart.conf reads /etc/needrestart/conf.d/*.conf.
+if [ -d /etc/needrestart/conf.d ]; then
+  echo '$nrconf{sendnotify} = 0;' > /etc/needrestart/conf.d/50-morphocloud.conf \
+    || echo "WARNING: could not turn off needrestart notifications"
+fi
+
 sleep 1  # Ensures that console log output from any previous commands complete before the following command begins
 echo '{"status":"'$STATUS'", "epoch": '$(date '+%s')'000, "failed_extensions": "'"$FAILED_EXTENSIONS"'"}' | tee --append /dev/console > /dev/kmsg || true
 
