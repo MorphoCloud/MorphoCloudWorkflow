@@ -356,6 +356,16 @@ Test-Instances runner host.
     2026-11-23).
   - To turn the check back on for one instance, delete that file. It is not
     listed in Startup Applications, because Ubuntu's entry has `NoDisplay=true`.
+  - Added 2026-12-09: needrestart's pop-up "Relogin or restarts required!" (seen
+    on Instances #424). It is not `update-notifier`: needrestart runs after
+    every apt run and, while `$nrconf{sendnotify}` is 1, runs its `notify.d`
+    scripts (desktop notification, terminal `write`, local mail) for each
+    session with a process still using a replaced file. The cloud-config setup
+    tail writes `/etc/needrestart/conf.d/50-morphocloud.conf` with
+    `$nrconf{sendnotify} = 0;`. In needrestart 3.6 (noble) that setting is read
+    in one place, the notification loop; service restarts, kernel and microcode
+    hints are unchanged. New instances only; the processes it named restart at
+    the next shelve/unshelve.
   - Rejected: removing the `update-notifier` package (`ubuntu-desktop-minimal`
     depends on it, so apt removes the meta-package too and marks the whole
     desktop for `apt autoremove`); editing Ubuntu's file in `/etc/xdg/autostart`
