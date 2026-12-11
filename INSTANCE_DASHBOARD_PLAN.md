@@ -559,13 +559,16 @@ repositories). A close by anyone else, or one whose admin check GitHub could not
 answer, leaves the instance as it is, emails the admins and fails the run. (3)
 `audit-issue-changes.yml` (new) emails the admins about every label, assignee,
 close and reopen change made by a person who is not an admin, except the author
-closing or reopening their own request and the close the guard already reports,
-and fails the run. It changes nothing (decision 35: report-only); it is the
-alarm for the Read setting being changed back. It is not vendorized into course
-repositories, where the instructor manages the students' issues. Consequence:
-the end-to-end harness opens requests with the form's labels set through the
-API, which the Read role cannot do (GitHub drops the labels); its suites, last
-run 2026-08-18, need a change before they run again. |
+closing or reopening their own request, the close the guard already reports, and
+the labels the repository's issue form adds in the author's name when a request
+is opened on github.com (a label in a form's `labels:` list, added by the author
+within 60 seconds of the issue being opened, as GitHub's issue events record it;
+amended 2026-12-11), and fails the run. It changes nothing (decision 35:
+report-only); it is the alarm for the Read setting being changed back. It is not
+vendorized into course repositories, where the instructor manages the students'
+issues. Consequence: the end-to-end harness opens requests with the form's
+labels set through the API, which the Read role cannot do (GitHub drops the
+labels); its suites, last run 2026-08-18, need a change before they run again. |
 
 ## Sign-in (decision 8)
 

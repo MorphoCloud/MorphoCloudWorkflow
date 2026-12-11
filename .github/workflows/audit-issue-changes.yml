@@ -23,6 +23,15 @@ name: Audit Issue Changes
 # - a close of an instance request: guard-issue-close.yml checks that one and
 #   reports it, so the admins get one email, not two.
 #
+# Not reported: a label that the repository's issue form adds when a member
+# opens a request on github.com (the form's `labels:` list, in
+# .github/ISSUE_TEMPLATE/). GitHub adds those in the author's name, within a
+# second or two of the issue being opened. The label is passed only when the
+# sender is the issue's author, the label is in a form's `labels:` list, and
+# GitHub's own record of that label being added is no more than
+# FORM_LABEL_WINDOW_S seconds after the issue was opened. If any of this
+# cannot be read (GitHub error), the change is reported as before.
+#
 # Not vendorized into course repositories (noxfile.py), where the instructor
 # manages the students' issues.
 
@@ -61,9 +70,47 @@ jobs:
           team_slug: morphocloud-admins
           username: ${{ github.event.sender.login }}
 
+      - name: Label added by the issue form
+        id: form
+        if:
+          ${{ steps.admin.outputs.is_member != 'true' && github.event.action ==
+          'labeled' && github.event.sender.id == github.event.issue.user.id }}
+        # A failure here must not skip the report: the steps below have no
+        # status function, so they run only while the job is still succeeding.
+        continue-on-error: true
+        shell: bash
+        run: |
+          form_label=false
+          if awk '/^labels:/ {f=1; next} f && /^[[:space:]]*- / {sub(/^[[:space:]]*- /, ""); gsub(/"/, ""); print; next} {f=0}' .github/ISSUE_TEMPLATE/*.yml | grep -Fxq -- "$LABEL"; then
+            rc=0
+            added_at=$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/events" --jq ".[] | select(.event == \"labeled\" and .actor.id == $SENDER_ID) | select(.label.name == env.LABEL) | .created_at" | tail -n 1) || rc=$?
+            if (( rc == 0 )) && [[ -n "$added_at" ]]; then
+              gap=$(( $(date -u -d "$added_at" +%s) - $(date -u -d "$OPENED_AT" +%s) ))
+              echo "Label added ${gap}s after the issue was opened (limit ${FORM_LABEL_WINDOW_S}s)"
+              if (( gap >= 0 && gap <= FORM_LABEL_WINDOW_S )); then
+                form_label=true
+              fi
+            elif (( rc == 0 )); then
+              echo "No record of the author adding this label to #$ISSUE_NUMBER; the change is reported"
+            else
+              echo "::warning ::Could not read when the label was added to #$ISSUE_NUMBER (exit $rc); the change is reported"
+            fi
+          fi
+          echo "form_label=$form_label" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          SENDER_ID: ${{ github.event.sender.id }}
+          LABEL: ${{ github.event.label.name }}
+          OPENED_AT: ${{ github.event.issue.created_at }}
+          FORM_LABEL_WINDOW_S: 60
+
       - name: Describe the change
         id: describe
-        if: ${{ steps.admin.outputs.is_member != 'true' }}
+        if:
+          ${{ steps.admin.outputs.is_member != 'true' &&
+          steps.form.outputs.form_label != 'true' }}
         shell: bash
         run: |
           case "$ACTION" in
@@ -99,7 +146,9 @@ jobs:
           HTTP_CODE: ${{ steps.admin.outputs.http_code }}
 
       - name: Notify admins by email
-        if: ${{ steps.admin.outputs.is_member != 'true' }}
+        if:
+          ${{ steps.admin.outputs.is_member != 'true' &&
+          steps.form.outputs.form_label != 'true' }}
         uses: ./.github/actions/notify-admins
         with:
           admin_emails: ${{ vars.MORPHOCLOUD_GITHUB_ADMIN_EMAILS }}
@@ -115,7 +164,9 @@ jobs:
             github.run_attempt }}.md
 
       - name: Fail visibly
-        if: ${{ steps.admin.outputs.is_member != 'true' }}
+        if:
+          ${{ steps.admin.outputs.is_member != 'true' &&
+          steps.form.outputs.form_label != 'true' }}
         shell: bash
         # Only the login, the action and the number go into the log command:
         # a label name or an assignee is chosen by the person being reported,
