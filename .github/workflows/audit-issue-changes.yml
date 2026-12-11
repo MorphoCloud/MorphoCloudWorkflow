@@ -81,9 +81,19 @@ jobs:
         shell: bash
         run: |
           form_label=false
-          if awk '/^labels:/ {f=1; next} f && /^[[:space:]]*- / {sub(/^[[:space:]]*- /, ""); gsub(/"/, ""); print; next} {f=0}' .github/ISSUE_TEMPLATE/*.yml | grep -Fxq -- "$LABEL"; then
-            rc=0
-            added_at=$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/events" --jq ".[] | select(.event == \"labeled\" and .actor.id == $SENDER_ID) | select(.label.name == env.LABEL) | .created_at" | tail -n 1) || rc=$?
+          # Block-list items of each form's top-level `labels:` (CR, comments,
+          # quotes and surrounding blanks stripped).
+          if awk '{sub(/\r$/, "")} /^labels:/ {f=1; next} f && /^[[:space:]]*- / {sub(/^[[:space:]]*- /, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; next} f && /^[[:space:]]*(#.*)?$/ {next} {f=0}' .github/ISSUE_TEMPLATE/*.yml | tr -d "\"'" | grep -Fxq -- "$LABEL"; then
+            # The issue events list can trail the webhook by a few seconds:
+            # an empty answer is asked again, three tries 3 s apart.
+            for try in 1 2 3; do
+              rc=0
+              added_at=$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/events" --jq ".[] | select(.event == \"labeled\" and .actor.id == $SENDER_ID) | select(.label.name == env.LABEL) | .created_at" | tail -n 1) || rc=$?
+              if (( rc != 0 )) || [[ -n "$added_at" ]] || (( try == 3 )); then
+                break
+              fi
+              sleep 3
+            done
             if (( rc == 0 )) && [[ -n "$added_at" ]]; then
               gap=$(( $(date -u -d "$added_at" +%s) - $(date -u -d "$OPENED_AT" +%s) ))
               echo "Label added ${gap}s after the issue was opened (limit ${FORM_LABEL_WINDOW_S}s)"
