@@ -66,10 +66,31 @@ only with no job running, their agents stopped first).
    | a reboot has been needed for more than 8 days                    | the weekly reboot did not run or gave up: `journalctl -t mc-reboot` (counted from the first day the check saw it: dpkg rewrites `/var/run/reboot-required` for each package that asks)                                                                                                                  |
    | automatic updates are turned off / the apt timers are not active | someone changed `/etc/apt/apt.conf.d/20auto-upgrades` or the timers; put them back                                                                                                                                                                                                                      |
    | no weekly reboot cron                                            | `scripts/install-reboot-when-required.sh` for that host                                                                                                                                                                                                                                                 |
+   | NVIDIA software is installed on a server without a GPU           | `scripts/remove-nvidia-software.sh <admin user@host>` (below, "No GPU software on the servers")                                                                                                                                                                                                         |
    | could not read its update state                                  | the VM is down, or its `mcjournal` account is gone (`scripts/install-journal-reader.sh`)                                                                                                                                                                                                                |
 
    Every **Monday** a summary of all five VMs is emailed even when nothing is
    wrong: a missing Monday email means the check itself stopped.
+
+## No GPU software on the servers
+
+None of these VMs has a GPU (runners and mc-portal are m3.small, join and
+morphodepot m3.tiny), and none should (maintainer, 2026-12-22). JS2's Featured
+Ubuntu image and the Exosphere image carry the NVIDIA GRID driver, whose DKMS
+module is rebuilt for every new kernel, and Docker's GPU add-on
+(`nvidia-container-toolkit`, `nvidia-docker2`). On a CPU VM they do nothing; the
+module's failed build on kernel 7.0 is what stopped join's updates.
+
+They were removed from all five on 2026-12-22 with
+`scripts/remove-nvidia-software.sh`, which refuses on a host with an NVIDIA PCI
+device, waits for no job on a runner, purges only those packages (on mc-portal
+`linux-firmware-nvidia-graphics` stays: removing it takes the kernel
+meta-packages with it), moves the GRID installer's unowned unit files
+(`nvidia-gridd`, `nvidia-persistenced`, `nvidia-topologyd`) to
+`/root/nvidia-leftovers-bak-<date>/`, drops Docker's `nvidia` runtime and
+restarts Docker. A VM rebuilt from those images brings them back; the daily
+check reports it (`nvidia_gpus`, `nvidia_pkgs` in the `patch` answer) and this
+script removes them.
 
 ## The other actors
 
