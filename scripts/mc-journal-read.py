@@ -57,6 +57,17 @@ were already shipped. A file without a date in its name and no offset is read
 from 0 (new). Once the CAP or the time budget is reached, every remaining
 file the caller knows is named with the caller's own offset and nothing else
 is read, so the caller keeps it. Last line: `##DIAG ok`.
+
+The fourth form reports the host's security-update state for patch-check.py
+on the acquire runner (SERVER_UPDATES.md):
+
+    patch
+
+Output: `key=value` lines (no value holds a newline), then `##PATCH ok`. It
+reads the unattended-upgrades log, the apt update stamp,
+`/var/run/reboot-required` and whether the weekly reboot's cron file exists,
+and runs `apt list --upgradable`, `dpkg --audit`, `apt-config dump` and
+`systemctl is-active`; it changes nothing.
 """
 
 from __future__ import annotations
@@ -98,6 +109,21 @@ TRUNCATED = " [truncated]"
 DIAG_TAIL = 65_536  # bytes read back from a file's end to find its last whole line
 DIAG_REQUEST_MAX = 2_000_000  # bytes of JSON on standard input
 DIAG_READ_MAX = 64_000_000  # bytes read from one file per call
+
+
+# The `patch` form (SERVER_UPDATES.md).
+UU_LOG = Path("/var/log/unattended-upgrades/unattended-upgrades.log")
+UPDATE_STAMP = Path("/var/lib/apt/periodic/update-success-stamp")
+REBOOT_FILE = Path("/var/run/reboot-required")
+REBOOT_PKGS = Path("/var/run/reboot-required.pkgs")
+REBOOT_CRON = Path("/etc/cron.d/morphocloud-reboot")
+PATCH_TIMEOUT = 120
+PATCH_NAMES_MAX = 30
+UU_START_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ INFO Starting unattended upgrades script",
+    re.MULTILINE,
+)
+UU_BUSY = "Lock file is already taken"
 
 
 def deny(msg: str) -> int:
@@ -409,9 +435,118 @@ def can_read_system_journal() -> bool:
     return bool(names & {"systemd-journal", "adm", "wheel"})
 
 
-def main() -> int:
+def uu_last_run(text: str) -> tuple[str, str]:
+    """The last unattended-upgrades run that did something: ("ok" | "error",
+    its start time as the log writes it), or ("none", "") when the log has no
+    run. A run that only found the lock taken (another apt was running) is
+    skipped: it says nothing about whether updates install."""
+    starts = list(UU_START_RE.finditer(text))
+    for i in range(len(starts) - 1, -1, -1):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
+        errors = [
+            ln for ln in text[starts[i].start() : end].splitlines() if " ERROR " in ln
+        ]
+        if errors and all(UU_BUSY in ln for ln in errors):
+            continue
+        return ("error" if errors else "ok"), starts[i].group(1)
+    return "none", ""
+
+
+def security_pending(apt_list: str) -> list[str]:
+    """Package names `apt list --upgradable` offers from a -security pocket."""
+    names = []
+    for ln in apt_list.splitlines():
+        name, _, rest = ln.partition("/")
+        suites = rest.split(" ", 1)[0]
+        if rest and any(x.endswith("-security") for x in suites.split(",")):
+            names.append(name)
+    return names
+
+
+def _cmd(args: list[str]) -> tuple[int, str]:
+    try:
+        r = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=PATCH_TIMEOUT,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, type(e).__name__
+    return r.returncode, r.stdout
+
+
+def _age_hours(path: Path, now: float) -> str:
+    try:
+        return str(int((now - path.stat().st_mtime) // 3600))
+    except OSError:
+        return ""
+
+
+def _value(v: object) -> str:
+    return " ".join(str(v).split())
+
+
+def patch_status(out, now: float | None = None) -> int:
+    """The `patch` form: the host's security-update state, read only."""
+    now = time.time() if now is None else now
+    st: dict[str, object] = {}
+    try:
+        uu_status, uu_when = uu_last_run(UU_LOG.read_text(errors="replace"))
+    except OSError as e:
+        uu_status, uu_when = f"unreadable-{type(e).__name__}", ""
+    st["uu_last"], st["uu_last_at"] = uu_status, uu_when
+    _, dump = _cmd(["apt-config", "dump"])
+    periodic = dict(
+        re.findall(
+            r'^APT::Periodic::(Unattended-Upgrade|Update-Package-Lists) "(\d+)";',
+            dump,
+            re.M,
+        )
+    )
+    st["uu_enabled"] = periodic.get("Unattended-Upgrade", "")
+    st["lists_enabled"] = periodic.get("Update-Package-Lists", "")
+    _, active = _cmd(
+        ["systemctl", "is-active", "apt-daily.timer", "apt-daily-upgrade.timer"]
+    )
+    st["timers"] = ",".join(active.split()) or "unknown"
+    st["lists_age_h"] = _age_hours(UPDATE_STAMP, now)
+    rc, upg = _cmd(["apt", "list", "--upgradable"])
+    sec = security_pending(upg) if rc == 0 else None
+    st["security"] = "" if sec is None else len(sec)
+    st["security_names"] = "" if sec is None else ",".join(sec[:PATCH_NAMES_MAX])
+    rc, audit = _cmd(["dpkg", "--audit"])
+    st["dpkg_audit"] = (
+        len([ln for ln in audit.splitlines() if ln.strip()]) if rc in (0, 1) else ""
+    )
+    needed = REBOOT_FILE.exists()
+    st["reboot_required"] = "yes" if needed else "no"
+    st["reboot_age_h"] = _age_hours(REBOOT_FILE, now) if needed else ""
+    try:
+        st["reboot_pkgs"] = ",".join(sorted(set(REBOOT_PKGS.read_text().split())))[:400]
+    except OSError:
+        st["reboot_pkgs"] = ""
+    st["reboot_cron"] = "yes" if REBOOT_CRON.exists() else "no"
+    st["kernel"] = os.uname().release
+    try:
+        st["uptime_h"] = str(
+            int(float(Path("/proc/uptime").read_text().split()[0]) // 3600)
+        )
+    except (OSError, ValueError, IndexError):
+        st["uptime_h"] = ""
+    for k, v in st.items():
+        out.write(f"{k}={_value(v)}\n")
+    out.write("##PATCH ok\n")
+    return 0
+
+
+def main() -> int:  # noqa: PLR0911 — one return per request form
     raw = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     parts = raw.split()
+    if parts == ["patch"]:
+        return patch_status(sys.stdout)
     if len(parts) == 3 and parts[0] == "file":  # noqa: PLR2004 — verb, name, offset
         return read_file(parts[1], parts[2], sys.stdout)
     if parts == ["diag"]:
@@ -419,7 +554,7 @@ def main() -> int:
     req = parse_request(raw)
     if req is None:
         return deny(
-            "expected 'journal <cursor|-> <unit-globs>', 'file <name> <offset>' or 'diag'"
+            "expected 'journal <cursor|-> <unit-globs>', 'file <name> <offset>', 'diag' or 'patch'"
         )
     cursor, units = req
     if not can_read_system_journal():
