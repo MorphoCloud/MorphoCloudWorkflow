@@ -320,3 +320,9 @@ def test_nvidia_gpus_counts_the_vendor(tmp_path):
         (tmp_path / f"0000:00:0{i}.0").mkdir()
         (tmp_path / f"0000:00:0{i}.0" / "vendor").write_text(vendor + "\n")
     assert reader.nvidia_gpus(tmp_path) == vendors.count("0x10de")
+
+
+def test_an_unanswered_package_list_is_reported_not_read_as_clean():
+    out = pc.problems({**GOOD, "nvidia_gpus": "0", "nvidia_pkgs": "unknown"}, [])
+    assert len(out) == 1
+    assert "dpkg-query did not answer" in out[0]

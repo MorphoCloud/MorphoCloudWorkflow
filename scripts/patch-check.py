@@ -116,7 +116,11 @@ def problems(st: dict[str, str], prev_pending: list[str]) -> list[str]:  # noqa:
             out.append(
                 f"{len(stuck)} security update(s) still not installed a day later: {', '.join(stuck[:10])}"
             )
-    if st.get("nvidia_gpus") == "0" and st.get("nvidia_pkgs"):
+    if st.get("nvidia_pkgs") == "unknown":
+        out.append(
+            "dpkg-query did not answer (cannot tell whether NVIDIA software is installed)"
+        )
+    elif st.get("nvidia_gpus") == "0" and st.get("nvidia_pkgs"):
         out.append(
             "NVIDIA software is installed on a server without a GPU "
             f"({st['nvidia_pkgs'].replace(',', ', ')}): remove it with scripts/remove-nvidia-software.sh"

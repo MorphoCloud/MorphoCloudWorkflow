@@ -560,8 +560,12 @@ def patch_status(out, now: float | None = None) -> int:
     st["reboot_cron"] = "yes" if REBOOT_CRON.exists() else "no"
     st["kernel"] = os.uname().release
     st["nvidia_gpus"] = nvidia_gpus()
-    _, installed = _cmd(["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package}\\n"])
-    st["nvidia_pkgs"] = ",".join(nvidia_packages(installed))
+    rc, installed = _cmd(
+        ["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package}\\n"]
+    )
+    # "unknown" when dpkg-query fails: an empty value would read as "none installed"
+    st["nvidia_pkgs"] = ",".join(nvidia_packages(installed)) if rc == 0 else "unknown"
+
     try:
         st["uptime_h"] = str(
             int(float(Path("/proc/uptime").read_text().split()[0]) // 3600)

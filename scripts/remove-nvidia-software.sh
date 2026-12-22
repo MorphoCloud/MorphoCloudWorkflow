@@ -21,7 +21,7 @@
 # Usage: remove-nvidia-software.sh <admin user@host>
 # Environment: MWF_SSH_JUMP=<user@host> to reach the host through a jump host.
 set -euo pipefail
-[[ $# -eq 1 ]] || { sed -n '2,24p' "$0"; exit 2; }
+[[ $# -eq 1 ]] || { sed -n '2,22p' "$0"; exit 2; }
 SSH=(ssh -o BatchMode=yes)
 [[ -n ${MWF_SSH_JUMP:-} ]] && SSH+=(-J "$MWF_SSH_JUMP")
 
@@ -38,16 +38,18 @@ pkgs=$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' | awk -v re="$PKG_RE"
 B=/root/nvidia-leftovers-bak-$(date -u +%F)
 sudo -n mkdir -p "$B"
 if [ -n "$pkgs" ]; then
-  extra=$(sudo -n apt-get -s purge $pkgs 2>&1 | awk '/^(Purg|Remv)/ {print $2}' | grep -vE "$PKG_RE" || true)
+  # </dev/null on every command that may read stdin: the script itself arrives
+  # on bash's stdin, and apt or dpkg would otherwise eat the rest of it.
+  extra=$(sudo -n apt-get -s purge $pkgs 2>&1 </dev/null | awk '/^(Purg|Remv)/ {print $2}' | grep -vE "$PKG_RE" || true)
   [ -z "$extra" ] || { echo "apt would also remove: $extra -- nothing done"; exit 4; }
   [ -f /etc/docker/daemon.json ] && sudo -n cp -p /etc/docker/daemon.json "$B/daemon.json"
-  sudo -n DEBIAN_FRONTEND=noninteractive apt-get -y -q purge $pkgs >/tmp/nvidia-purge.log 2>&1 \
+  sudo -n DEBIAN_FRONTEND=noninteractive apt-get -y -q purge $pkgs >/tmp/nvidia-purge.log 2>&1 </dev/null \
     || { echo "purge failed: /tmp/nvidia-purge.log"; exit 1; }
 fi
 for u in $(systemctl list-unit-files --no-legend 'nvidia*' | awk '{print $1}'); do
   p=$(systemctl show "$u" -p FragmentPath --value)
   if [ -n "$p" ] && [ -f "$p" ] && ! dpkg -S "$p" >/dev/null 2>&1; then
-    sudo -n systemctl disable --now "$u" >/dev/null 2>&1 || true
+    sudo -n systemctl disable --now "$u" >/dev/null 2>&1 </dev/null || true
     sudo -n mv "$p" "$B/"
   fi
 done
@@ -57,19 +59,23 @@ done
 sudo -n systemctl daemon-reload
 sudo -n systemctl reset-failed
 if [ -f /etc/docker/daemon.json ]; then
-  sudo -n python3 - <<'PY'
+  # -c, not a heredoc: stdin stays /dev/null (see above). default-runtime
+  # "nvidia" goes too, or Docker would not start.
+  sudo -n python3 -c '
 import json
 p = "/etc/docker/daemon.json"
 d = json.load(open(p))
 r = d.get("runtimes", {})
 r.pop("nvidia", None)
+if d.get("default-runtime") == "nvidia":
+    d.pop("default-runtime")
 if not r:
     d.pop("runtimes", None)
 open(p, "w").write(json.dumps(d, indent=4) + "\n")
-PY
+' </dev/null
 fi
 if systemctl is-active --quiet docker; then
-  sudo -n systemctl restart docker
+  sudo -n systemctl restart docker </dev/null
   sleep 5
 fi
 echo "$(hostname): removed [${pkgs:-nothing}]; left: [$(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' | awk -v re="$PKG_RE" '$1 == "ii" && $2 ~ re {print $2}' | tr '\n' ' ')]; dkms: [$(dkms status 2>/dev/null | tr '\n' ' ')]; failed units: [$(systemctl --failed --no-legend --plain | awk '{print $1}' | grep -i nvidia | tr '\n' ' ')]; docker: $(systemctl is-active docker 2>/dev/null)"

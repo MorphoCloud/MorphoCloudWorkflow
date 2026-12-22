@@ -92,6 +92,11 @@ restarts Docker. A VM rebuilt from those images brings them back; the daily
 check reports it (`nvidia_gpus`, `nvidia_pkgs` in the `patch` answer) and this
 script removes them.
 
+The `nvidia_gpus` and `nvidia_pkgs` fields exist only once the new
+`mc-journal-read.py` is on the host (`/usr/local/lib/morphocloud/` on the four
+other VMs, `~/mc-journal-read.py` on runner-1); a host with the old reader
+answers without them and is not checked for this.
+
 ## The other actors
 
 | Actor                                                 | What it does                            | Rule                                                                                                                                            |
