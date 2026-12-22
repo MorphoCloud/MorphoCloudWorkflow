@@ -82,6 +82,11 @@ scp "$MWF/scripts/bake-monthly.py" "$RUNNER:bake/bake-monthly.py"
 # Security groups and the hourly proxy-address check (NETWORK_SECURITY_PLAN.md).
 ssh "$RUNNER" 'mkdir -p ~/netsec'
 scp "$MWF/scripts/network-security.py" "$RUNNER:netsec/network-security.py"
+# The daily check that every server VM installs its security updates
+# (SERVER_UPDATES.md); for runner-1 itself it runs the reader beside it.
+ssh "$RUNNER" 'mkdir -p ~/patch-check'
+scp "$MWF/scripts/patch-check.py" "$RUNNER:patch-check.py"
+scp "$MWF/scripts/mc-journal-read.py" "$RUNNER:mc-journal-read.py"
 if (( HARVEST )); then
   scp "$CRONTAB" "$RUNNER:instances-runner.crontab"
 else
