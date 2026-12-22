@@ -159,6 +159,7 @@ def test_the_patch_form_writes_whole_lines_and_the_end(tmp_path, monkeypatch):
     monkeypatch.setattr(reader, "UPDATE_STAMP", tmp_path / "stamp")
     monkeypatch.setattr(reader, "REBOOT_FILE", tmp_path / "none")
     monkeypatch.setattr(reader, "REBOOT_CRON", tmp_path / "cron")
+    monkeypatch.setattr(reader, "PCI_DEVICES", tmp_path / "no-pci")
     answers = {
         "apt-config": (
             0,
@@ -167,6 +168,7 @@ def test_the_patch_form_writes_whole_lines_and_the_end(tmp_path, monkeypatch):
         "systemctl": (0, "active\nactive\n"),
         "apt": (0, "Listing...\ncurl/noble-security 1 amd64 [upgradable from: 0]\n"),
         "dpkg": (0, ""),
+        "dpkg-query": (0, "ii  nvidia-linux-grid-535\n"),
     }
     monkeypatch.setattr(reader, "_cmd", lambda args: answers[args[0]])
     out = io.StringIO()
@@ -181,6 +183,8 @@ def test_the_patch_form_writes_whole_lines_and_the_end(tmp_path, monkeypatch):
     assert pc.problems(st, ["curl"]) == [
         "the last automatic update run failed (started 2026-12-20 06:23:43 UTC)",
         "1 security update(s) still not installed a day later: curl",
+        "NVIDIA software is installed on a server without a GPU (nvidia-linux-grid-535):"
+        " remove it with scripts/remove-nvidia-software.sh",
         "no weekly reboot cron (/etc/cron.d/morphocloud-reboot)",
     ]
 
@@ -273,3 +277,52 @@ def test_the_state_of_an_unreachable_host_is_kept(tmp_path, monkeypatch):
     saved = json.loads((tmp_path / "state.json").read_text())
     assert saved["pending"] == {"join": ["curl"]}
     assert "join" in saved["reboot_since"]
+
+
+def test_nvidia_software_on_a_server_without_a_gpu_is_a_problem():
+    st = {
+        **GOOD,
+        "nvidia_gpus": "0",
+        "nvidia_pkgs": "nvidia-linux-grid-535,nvidia-docker2",
+    }
+    out = pc.problems(st, [])
+    assert len(out) == 1
+    assert "nvidia-linux-grid-535, nvidia-docker2" in out[0]
+    assert "remove-nvidia-software.sh" in out[0]
+
+
+def test_nvidia_software_on_a_server_with_a_gpu_is_not_a_problem():
+    assert (
+        pc.problems(
+            {**GOOD, "nvidia_gpus": "1", "nvidia_pkgs": "nvidia-linux-grid-535"}, []
+        )
+        == []
+    )
+    assert pc.problems({**GOOD, "nvidia_gpus": "0", "nvidia_pkgs": ""}, []) == []
+
+
+def test_nvidia_packages_reads_installed_ones_only():
+    dpkg = """ii  accountsservice
+ii  nvidia-linux-grid-535
+rc  nvidia-docker2
+ii  linux-firmware-nvidia-graphics
+ii  libnvidia-container1:amd64
+"""
+    assert reader.nvidia_packages(dpkg) == [
+        "nvidia-linux-grid-535",
+        "libnvidia-container1:amd64",
+    ]
+
+
+def test_nvidia_gpus_counts_the_vendor(tmp_path):
+    vendors = ["0x1af4", "0x10de", "0x8086", "0x10de"]
+    for i, vendor in enumerate(vendors):
+        (tmp_path / f"0000:00:0{i}.0").mkdir()
+        (tmp_path / f"0000:00:0{i}.0" / "vendor").write_text(vendor + "\n")
+    assert reader.nvidia_gpus(tmp_path) == vendors.count("0x10de")
+
+
+def test_an_unanswered_package_list_is_reported_not_read_as_clean():
+    out = pc.problems({**GOOD, "nvidia_gpus": "0", "nvidia_pkgs": "unknown"}, [])
+    assert len(out) == 1
+    assert "dpkg-query did not answer" in out[0]

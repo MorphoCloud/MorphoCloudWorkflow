@@ -117,6 +117,14 @@ UPDATE_STAMP = Path("/var/lib/apt/periodic/update-success-stamp")
 REBOOT_FILE = Path("/var/run/reboot-required")
 REBOOT_PKGS = Path("/var/run/reboot-required.pkgs")
 REBOOT_CRON = Path("/etc/cron.d/morphocloud-reboot")
+PCI_DEVICES = Path("/sys/bus/pci/devices")
+NVIDIA_VENDOR = "0x10de"
+# NVIDIA software a server without a GPU must not carry (SERVER_UPDATES.md):
+# the GRID or regular driver (a DKMS module rebuilt for every kernel; its
+# failure stopped join's updates for five months) and Docker's GPU add-on.
+NVIDIA_PKG_RE = re.compile(
+    r"^(nvidia-linux-grid|nvidia-driver|nvidia-dkms|nvidia-docker2|nvidia-container-toolkit|libnvidia-container)"
+)
 PATCH_TIMEOUT = 120
 PATCH_NAMES_MAX = 30
 UU_START_RE = re.compile(
@@ -463,6 +471,27 @@ def security_pending(apt_list: str) -> list[str]:
     return names
 
 
+def nvidia_gpus(devices: Path = PCI_DEVICES) -> int:
+    """NVIDIA PCI devices on this host (a GPU or a vGPU slice)."""
+    n = 0
+    for vendor in devices.glob("*/vendor"):
+        try:
+            n += vendor.read_text().strip() == NVIDIA_VENDOR
+        except OSError:
+            continue
+    return n
+
+
+def nvidia_packages(dpkg_query: str) -> list[str]:
+    """Installed packages (status `ii`) that are NVIDIA driver or GPU-container software."""
+    out = []
+    for ln in dpkg_query.splitlines():
+        parts = ln.split()  # "ii  name": the status is two letters and a space
+        if len(parts) == 2 and parts[0] == "ii" and NVIDIA_PKG_RE.match(parts[1]):  # noqa: PLR2004 — status and name
+            out.append(parts[1])
+    return out
+
+
 def _cmd(args: list[str]) -> tuple[int, str]:
     try:
         r = subprocess.run(
@@ -530,6 +559,13 @@ def patch_status(out, now: float | None = None) -> int:
         st["reboot_pkgs"] = ""
     st["reboot_cron"] = "yes" if REBOOT_CRON.exists() else "no"
     st["kernel"] = os.uname().release
+    st["nvidia_gpus"] = nvidia_gpus()
+    rc, installed = _cmd(
+        ["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package}\\n"]
+    )
+    # "unknown" when dpkg-query fails: an empty value would read as "none installed"
+    st["nvidia_pkgs"] = ",".join(nvidia_packages(installed)) if rc == 0 else "unknown"
+
     try:
         st["uptime_h"] = str(
             int(float(Path("/proc/uptime").read_text().split()[0]) // 3600)
