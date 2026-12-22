@@ -83,8 +83,10 @@ scp "$MWF/scripts/bake-monthly.py" "$RUNNER:bake/bake-monthly.py"
 ssh "$RUNNER" 'mkdir -p ~/netsec'
 scp "$MWF/scripts/network-security.py" "$RUNNER:netsec/network-security.py"
 # The daily check that every server VM installs its security updates
-# (SERVER_UPDATES.md); for runner-1 itself it runs the reader beside it.
-ssh "$RUNNER" 'mkdir -p ~/patch-check'
+# (SERVER_UPDATES.md); for runner-1 itself it runs the reader beside it, as
+# exouser, which needs group adm to read /var/log/unattended-upgrades (exouser
+# has sudo already; adm adds nothing it could not do).
+ssh "$RUNNER" 'mkdir -p ~/patch-check && sudo -n usermod -aG adm "$USER"'
 scp "$MWF/scripts/patch-check.py" "$RUNNER:patch-check.py"
 scp "$MWF/scripts/mc-journal-read.py" "$RUNNER:mc-journal-read.py"
 if (( HARVEST )); then

@@ -101,7 +101,8 @@ done
 # morphodepot the account (no log files of ours to allow there):
 scripts/install-journal-reader.sh exouser@149.165.152.240 exouser@149.165.152.104 10.0.16.161
 
-# runner-1: patch-check.py and the reader beside the harvester, and the crontab
+# runner-1: patch-check.py and the reader beside the harvester, exouser in group
+# adm (to read the unattended-upgrades log), and the crontab
 scripts/restore-instances-dispatcher.sh
 ```
 
