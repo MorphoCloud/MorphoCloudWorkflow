@@ -21,7 +21,7 @@ TAG=mc-reboot
 busy() {
   pgrep -f '[R]unner\.Worker' >/dev/null && return 0
   # the upgrade run itself, not unattended-upgrade-shutdown (always running)
-  pgrep -f '^/usr/bin/python3 /usr/bin/[u]nattended-upgrade' >/dev/null && return 0
+  pgrep -f '^/usr/bin/python3 /usr/bin/[u]nattended-upgrade( |$)' >/dev/null && return 0
   pgrep -x 'apt-get|apt|dpkg' >/dev/null && return 0
   pgrep -f '[h]arvest-incidents\.py' >/dev/null && return 0
   return 1
@@ -37,7 +37,8 @@ while busy; do
   sleep 300
 done
 
-runners=$(systemctl list-units --type=service --all --no-legend 'actions.runner.*' | awk '{print $1}')
+# --plain: no '●' before a failed unit, so the first field is always the unit name
+runners=$(systemctl list-units --plain --type=service --all --no-legend 'actions.runner.*' | awk '{print $1}')
 if [ -n "$runners" ]; then
   # shellcheck disable=SC2086  # one unit name per word
   systemctl stop $runners

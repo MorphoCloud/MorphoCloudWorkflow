@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 import sys
 from pathlib import Path
@@ -225,3 +226,50 @@ def test_the_crontab_runs_the_check_daily():
     assert line[0].split()[2:5] == ["*", "*", "*"]
     assert "MC_PATCH_HOSTS=" in line[0]
     assert "morphodepot=" in line[0]
+
+
+def test_a_reboot_is_overdue_from_the_first_day_it_was_seen(tmp_path, monkeypatch):
+    """dpkg rewrites /var/run/reboot-required for each package that asks, so the
+    file's age can restart; the check counts from the first day it saw it."""
+    monkeypatch.setattr(pc, "HOME", tmp_path)
+    monkeypatch.setattr(pc, "STATE", tmp_path / "state.json")
+    sent = []
+    monkeypatch.setattr(pc, "email", lambda s, b: sent.append((s, b)) or True)
+    st = {
+        **GOOD,
+        "reboot_required": "yes",
+        "reboot_age_h": "2",
+        "reboot_pkgs": "linux-image-x",
+    }
+    monkeypatch.setattr(pc, "ask", lambda _t: (dict(st), ""))
+    tuesday = 1766448000.0
+    assert pc.run([("join", "b")], weekly=False, now=tuesday) == 0
+    assert (
+        pc.run([("join", "b")], weekly=False, now=tuesday + 8 * 86400) == 1
+    )  # the file still says 2 h
+    assert "a reboot has been needed for 8 days" in sent[-1][1]
+
+
+def test_the_state_of_an_unreachable_host_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(pc, "HOME", tmp_path)
+    monkeypatch.setattr(pc, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(pc, "email", lambda _s, _b: True)
+    answers = {
+        "b": (
+            {
+                **GOOD,
+                "security": "1",
+                "security_names": "curl",
+                "reboot_required": "yes",
+                "reboot_age_h": "1",
+            },
+            "",
+        )
+    }
+    monkeypatch.setattr(pc, "ask", lambda t: answers[t])
+    pc.run([("join", "b")], weekly=False, now=1766448000.0)
+    answers["b"] = (None, "TimeoutExpired")
+    pc.run([("join", "b")], weekly=False, now=1766448000.0 + 86400)
+    saved = json.loads((tmp_path / "state.json").read_text())
+    assert saved["pending"] == {"join": ["curl"]}
+    assert "join" in saved["reboot_since"]

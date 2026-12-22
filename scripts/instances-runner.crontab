@@ -26,5 +26,5 @@
 # Hourly: mc-instance's web-desktop rule (port 49528) follows Exosphere's proxy address; changes and lasting problems are emailed (NETWORK_SECURITY_PLAN.md). Prints nothing when nothing changed.
 23 * * * * PATH=/home/exouser/venv/bin:/usr/local/bin:/usr/bin:/bin OS_CLOUD=BIO180006_IU /home/exouser/venv/bin/python /home/exouser/netsec/network-security.py proxy-check >> /home/exouser/netsec/proxy-check.log 2>&1
 # Daily 08:10 UTC (after the hosts' own update runs at ~06:00-07:00): every server VM is asked whether it installs its security updates; problems are emailed daily while they last, and a summary every Monday (SERVER_UPDATES.md).
-10 8 * * * MC_PATCH_HOSTS=runner-1=local,runner-2=mcjournal@10.0.16.66,join=mcjournal@10.0.16.245,mc-portal=mcjournal@10.0.16.108,morphodepot=mcjournal@10.0.16.161 MORPHOCLOUD_DISPATCH_REPO=MorphoCloud/Instances /usr/bin/python3 /home/exouser/patch-check.py >> /home/exouser/patch-check/patch-check.log 2>&1
+10 8 * * * PATH=/usr/local/bin:/usr/bin:/bin MC_PATCH_HOSTS=runner-1=local,runner-2=mcjournal@10.0.16.66,join=mcjournal@10.0.16.245,mc-portal=mcjournal@10.0.16.108,morphodepot=mcjournal@10.0.16.161 MORPHOCLOUD_DISPATCH_REPO=MorphoCloud/Instances /usr/bin/python3 /home/exouser/patch-check.py >> /home/exouser/patch-check/patch-check.log 2>&1
 # END morphocloud-dispatcher

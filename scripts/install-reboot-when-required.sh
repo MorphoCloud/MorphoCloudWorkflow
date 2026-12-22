@@ -45,7 +45,9 @@ sudo -n chmod 644 /etc/cron.d/morphocloud-reboot
 sudo -n rm -f /etc/cron.d/monthly-reboot
 since=\$(date -u '+%Y-%m-%d %H:%M:%S')
 sleep 70  # cron re-reads /etc/cron.d once a minute
-if journalctl -u cron --since "\$since" --no-pager -o cat | grep -i 'morphocloud-reboot' | grep -iE 'error|bad'; then
+# sudo: the admin account may not read the journal; a read that fails fails the install
+cronlog=\$(sudo -n journalctl -u cron --since "\$since" --no-pager -o cat) || { echo "cannot read cron's journal" >&2; exit 1; }
+if printf '%s\n' "\$cronlog" | grep -i 'morphocloud-reboot' | grep -iE 'error|bad'; then
   echo "cron refused /etc/cron.d/morphocloud-reboot" >&2
   exit 1
 fi

@@ -221,26 +221,46 @@ def summary_line(name: str, st: dict[str, str] | None) -> str:
 def run(hosts: list[tuple[str, str]], weekly: bool, now: float | None = None) -> int:
     now = time.time() if now is None else now
     try:
-        prev = json.loads(STATE.read_text())
+        saved = json.loads(STATE.read_text())
     except (OSError, ValueError):
-        prev = {}
+        saved = {}
+    prev = saved.get("pending", {})
+    prev_since = saved.get("reboot_since", {})
     found: dict[str, list[str]] = {}
     states: dict[str, dict[str, str] | None] = {}
     pending_now: dict[str, list[str]] = {}
+    since_now: dict[str, float] = {}
     for name, target in hosts:
         st, why = ask(target)
         states[name] = st
         if st is None:
             found[name] = [f"could not read its update state ({why})"]
             pending_now[name] = prev.get(name, [])
+            if name in prev_since:
+                since_now[name] = prev_since[name]
             continue
         pending_now[name] = [n for n in st.get("security_names", "").split(",") if n]
+        if st.get("reboot_required") == "yes":
+            # dpkg rewrites /var/run/reboot-required for every package that asks,
+            # so its age can restart: count from the earliest sign instead.
+            since = prev_since.get(name, now)
+            age = _int(st.get("reboot_age_h"))
+            if age is not None:
+                since = min(since, now - age * 3600)
+            since_now[name] = since
+            st["reboot_age_h"] = str(int((now - since) // 3600))
         p = problems(st, prev.get(name, []))
         if p:
             found[name] = p
         log(f"{name}: {'; '.join(p) if p else 'ok'}")
     HOME.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(pending_now, indent=1, sort_keys=True))
+    STATE.write_text(
+        json.dumps(
+            {"pending": pending_now, "reboot_since": since_now},
+            indent=1,
+            sort_keys=True,
+        )
+    )
     table = "\n".join(summary_line(n, states[n]) for n, _ in hosts)
     if found:
         body = "\n\n".join(
